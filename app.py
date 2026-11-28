@@ -26,7 +26,7 @@ import recargas as R
 import verificar as V
 from registro import Registro
 
-VERSION, VERSION_CODE = "2.5", 25  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
+VERSION, VERSION_CODE = "2.6", 26  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
 CADA = 60  # segundos entre revisiones automáticas
 CADA_VERSION = 6 * 3600  # buscar actualizaciones al abrir y cada 6 h
 CONTROL = re.compile(r"^(\d{6})\D(\d{1,5})$")  # HHmmss-folio (el lector puede mandar ' en vez de -)
@@ -118,8 +118,9 @@ class Contador:
         threading.Thread(target=self._vigilar_foco, daemon=True).start()
         threading.Thread(target=self._vigilar_version, daemon=True).start()
         self._cedix, self._cedix_visible, self._cedix_listo = None, False, threading.Event()
+        self._cookie_cedix = ""
         self._despertar_recargas = threading.Event()
-        self._recargas = {"texto": "", "mal": False}  # chip del Tablero
+        self._recargas = {"texto": "Recargas: consultando…", "mal": False}  # chip del Tablero
         self._recargas_bajo = False  # ya se avisó esta bajada (vuelve a avisar si sube y baja otra vez, o al reiniciar)
         threading.Thread(target=self._vigilar_recargas, daemon=True).start()
 
@@ -215,37 +216,46 @@ class Contador:
 
     # --- Saldo de la bolsa de recargas (recargas.py) ---------------------------------------------------------------
     def _vigilar_recargas(self):
+        # Este hilo arranca antes que las ventanas (2.5 se saltaba la primera vuelta y esperaba 10 min): esperar a que
+        # exista la del portal y termine su primera carga.
+        while self._cedix is None and not self._saliendo:
+            time.sleep(1)
+        self._cedix_listo.wait(60)
         while not self._saliendo:
-            # Con la ventana abierta alguien está entrando al portal: no se le recarga la página encima.
-            if self._cedix and not self._cedix_visible and self._palmapp and self._palmapp.conectado:
+            # Con la ventana abierta alguien está entrando al portal: se lee al cerrarla.
+            if not self._cedix_visible:
                 try:
                     self._revisar_recargas()
-                except Exception as e:  # nunca tumbar el Contador
-                    self._recargas = {"texto": f"Recargas ✗ {e}", "mal": True}
+                except Exception as e:  # nunca tumbar el Contador; si ya se leyó el saldo, que se siga viendo
+                    t = self._recargas["texto"].split(" · ")[0]
+                    self._recargas = {"texto": (t + " · " if t.startswith("Recargas $") else "Recargas ✗ ") + str(e)[:60], "mal": True}
             self._despertar_recargas.wait(R.CADA)
             self._despertar_recargas.clear()
 
     def _revisar_recargas(self):
-        self._cedix_listo.clear()
-        self._cedix.load_url(R.SALDOS)
-        if not self._cedix_listo.wait(45):
-            raise TimeoutError("el portal no respondió")
-        url = self._cedix.get_current_url()
-        texto = self._cedix.evaluate_js("document.body ? document.body.innerText : ''")
+        # La ventana solo sirve para entrar (captcha); se lee con urllib usando sus cookies (ver recargas.py).
+        try:
+            self._cookie_cedix = R.cabecera(self._cedix.get_cookies()) or self._cookie_cedix
+        except Exception:
+            pass  # pywebview no respondió: se usan las cookies de la vez anterior
+        caduco, saldo = R.leer(self._cookie_cedix)
         ahora = V.ahora_juarez()
         ms, dia = int(time.time() * 1000), ahora.date()  # ahora_juarez no trae zona: el ms sale del reloj real
         umbral = float(self._cfg.get("umbral_recargas", R.UMBRAL))
-        if R.caducada(url):
+        if caduco:
             self._recargas = {"texto": "Recargas ✗ entra al portal (toca aquí)", "mal": True}
+            if not self._enviar_recargas():
+                return
             self._palmapp.guardar_recargas({"ok": False, "error": "sesión caducada", "revisadoEn": ms, "umbral": umbral})
             self._palmapp.avisar_duena(f"recargas_sesion_{dia}", "📱 Recargas: no se pudo leer el saldo",
                                        "Caducó la sesión del portal de recargas. En la PC de la caja: Contador → Tablero → "
                                        "«Recargas ✗» y entra con el usuario de la tienda.", tag="iphone")
             return
-        saldo = R.saldo_de(texto)
         if saldo is None:
             raise ValueError("no se encontró el saldo en la página")
         self._recargas = {"texto": f"Recargas ${saldo:,.2f}", "mal": saldo < umbral}
+        if not self._enviar_recargas():
+            return
         self._palmapp.guardar_recargas({"saldo": saldo, "consultadoEn": ms, "ok": True, "error": "", "revisadoEn": ms,
                                         "umbral": umbral})
         if saldo >= umbral:
@@ -256,11 +266,17 @@ class Contador:
                                        "Transfiere a la CLABE de recargas: PalmApp → Dinero → Recargas.", tag="iphone")
             self._recargas_bajo = True
 
+    def _enviar_recargas(self):
+        """El saldo se ve en el Tablero aunque falte PalmApp; a PalmApp (y los avisos) solo si esta caja está conectada."""
+        if self._palmapp and self._palmapp.conectado:
+            return True
+        self._recargas["texto"] += " · sin PalmApp"
+        return False
+
     def entrar_recargas(self):
         """Chip «Recargas ✗» del Tablero: abre el portal para entrar a mano (captcha). Al cerrarla se lee el saldo."""
         self._cedix_visible = True
-        self._cedix.load_url(R.SALDOS)
-        self._cedix.show()
+        self._cedix.show()  # sin load_url: ya está en el portal (Login o adentro) y recargarla atora a pywebview
         self._cedix.restore()
 
     def _cerrar_recargas(self):

@@ -61,9 +61,9 @@ Ver `config.ejemplo.json`. El de la caja tiene la API key de Firebase y **no se 
 | `vista_inicial` | ventana completa: `escaner` o `tablero` |
 | `umbral_recargas` | saldo de la bolsa de recargas por debajo del cual se avisa a la dueña (por omisión `500`) |
 
-## Saldo de recargas (2.4)
-Cada 10 min el Contador abre, en una ventana oculta, la página de saldos del portal del proveedor de recargas y lee la
-fila «Recarga»; lo escribe en PalmApp (`recargas/estado`) y, si baja del umbral, avisa a la dueña (tag `iphone`). El
+## Saldo de recargas (2.4; lectura con cookies desde 2.6)
+Al abrir y cada 10 min el Contador descarga (urllib, con las cookies de la ventana oculta del portal) la página de saldos
+del proveedor de recargas y lee la fila «Recarga»; lo escribe en PalmApp (`recargas/estado`) y, si baja del umbral, avisa a la dueña (tag `iphone`). El
 portal pide captcha: la primera vez (y cuando caduque la sesión) se toca el chip **Recargas ✗** del Tablero, se entra
 con el usuario de la tienda y se cierra la ventana. Aquí no se guardan usuario, contraseña ni CLABE (`recargas.py`).
 
