@@ -26,7 +26,7 @@ import recargas as R
 import verificar as V
 from registro import Registro
 
-VERSION, VERSION_CODE = "2.4", 24  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
+VERSION, VERSION_CODE = "2.5", 25  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
 CADA = 60  # segundos entre revisiones automáticas
 CADA_VERSION = 6 * 3600  # buscar actualizaciones al abrir y cada 6 h
 CONTROL = re.compile(r"^(\d{6})\D(\d{1,5})$")  # HHmmss-folio (el lector puede mandar ' en vez de -)
@@ -531,8 +531,9 @@ def main(c=None, instancia="ContadorTicketsLaPalma"):
         threading.Timer(0, c.al_widget).start()
         return False
     c._completa.events.closing += cerrar_completa
+    # Con URL https: "about:blank" pywebview lo toma por archivo local y truena al juntarlo con la ruta de ui\ (2.4).
     c._cedix = webview.create_window(
-        "Recargas · entra con el usuario de la tienda y luego cierra esta ventana", "about:blank", width=1000, height=720,
+        "Recargas · entra con el usuario de la tienda y luego cierra esta ventana", R.SALDOS, width=1000, height=720,
         hidden=True)
     c._cedix.events.loaded += c._cedix_listo.set
     c._cedix.events.closing += c._cerrar_recargas
