@@ -386,6 +386,8 @@ async function refrescar() {
     'title="Vuelve a conectar con la tablet sin cerrar el programa" onclick="sincronizarTablet(this)">↻ Sincronizar tablet</span>');
   if (f.tablet === true) chips.push(f.eleventa === true ? '<span class="chip">eleventa ✓</span>'
                                     : `<span class="chip mal">eleventa ✗ ${esc(f.eleventa || 'sin configurar')}</span>`);
+  if (s.recargas && s.recargas.texto) chips.push(`<span class="chip${s.recargas.mal ? ' mal' : ''}" style="cursor:pointer" ` +
+    `title="Saldo de la bolsa de recargas; toca para abrir el portal (entrar o ver)" onclick="api().entrar_recargas()">${esc(s.recargas.texto)}</span>`);
   if (s.actualizado) chips.push(`<span class="chip">actualizado ${s.actualizado}</span>`);
   if (s.nueva) chips.push(`<span class="chip" style="cursor:pointer;border-color:var(--verde);color:var(--verde)" onclick="mostrarVista('config')">⬆ Versión ${esc(s.nueva.versionName)} disponible</span>`);
   $('fuentes').innerHTML = chips.join('');

@@ -16,15 +16,17 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import winreg
 from ctypes import wintypes
 
 import webview
 
+import recargas as R
 import verificar as V
 from registro import Registro
 
-VERSION, VERSION_CODE = "2.3", 23  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
+VERSION, VERSION_CODE = "2.4", 24  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
 CADA = 60  # segundos entre revisiones automáticas
 CADA_VERSION = 6 * 3600  # buscar actualizaciones al abrir y cada 6 h
 CONTROL = re.compile(r"^(\d{6})\D(\d{1,5})$")  # HHmmss-folio (el lector puede mandar ' en vez de -)
@@ -115,6 +117,11 @@ class Contador:
         threading.Thread(target=self._ciclo, daemon=True).start()
         threading.Thread(target=self._vigilar_foco, daemon=True).start()
         threading.Thread(target=self._vigilar_version, daemon=True).start()
+        self._cedix, self._cedix_visible, self._cedix_listo = None, False, threading.Event()
+        self._despertar_recargas = threading.Event()
+        self._recargas = {"texto": "", "mal": False}  # chip del Tablero
+        self._recargas_bajo = False  # ya se avisó esta bajada (vuelve a avisar si sube y baja otra vez, o al reiniciar)
+        threading.Thread(target=self._vigilar_recargas, daemon=True).start()
 
     # --- Actualizaciones (Storage + config/versiones de PalmApp) -----------------------------------------------
     def _vigilar_version(self):
@@ -206,6 +213,64 @@ class Contador:
                 except Exception:
                     pass  # se reintenta en la siguiente revisión
 
+    # --- Saldo de la bolsa de recargas (recargas.py) ---------------------------------------------------------------
+    def _vigilar_recargas(self):
+        while not self._saliendo:
+            # Con la ventana abierta alguien está entrando al portal: no se le recarga la página encima.
+            if self._cedix and not self._cedix_visible and self._palmapp and self._palmapp.conectado:
+                try:
+                    self._revisar_recargas()
+                except Exception as e:  # nunca tumbar el Contador
+                    self._recargas = {"texto": f"Recargas ✗ {e}", "mal": True}
+            self._despertar_recargas.wait(R.CADA)
+            self._despertar_recargas.clear()
+
+    def _revisar_recargas(self):
+        self._cedix_listo.clear()
+        self._cedix.load_url(R.SALDOS)
+        if not self._cedix_listo.wait(45):
+            raise TimeoutError("el portal no respondió")
+        url = self._cedix.get_current_url()
+        texto = self._cedix.evaluate_js("document.body ? document.body.innerText : ''")
+        ahora = V.ahora_juarez()
+        ms, dia = int(time.time() * 1000), ahora.date()  # ahora_juarez no trae zona: el ms sale del reloj real
+        umbral = float(self._cfg.get("umbral_recargas", R.UMBRAL))
+        if R.caducada(url):
+            self._recargas = {"texto": "Recargas ✗ entra al portal (toca aquí)", "mal": True}
+            self._palmapp.guardar_recargas({"ok": False, "error": "sesión caducada", "revisadoEn": ms, "umbral": umbral})
+            self._palmapp.avisar_duena(f"recargas_sesion_{dia}", "📱 Recargas: no se pudo leer el saldo",
+                                       "Caducó la sesión del portal de recargas. En la PC de la caja: Contador → Tablero → "
+                                       "«Recargas ✗» y entra con el usuario de la tienda.", tag="iphone")
+            return
+        saldo = R.saldo_de(texto)
+        if saldo is None:
+            raise ValueError("no se encontró el saldo en la página")
+        self._recargas = {"texto": f"Recargas ${saldo:,.2f}", "mal": saldo < umbral}
+        self._palmapp.guardar_recargas({"saldo": saldo, "consultadoEn": ms, "ok": True, "error": "", "revisadoEn": ms,
+                                        "umbral": umbral})
+        if saldo >= umbral:
+            self._recargas_bajo = False
+        elif not self._recargas_bajo:
+            self._palmapp.avisar_duena(f"recargas_{dia}_{ahora:%H%M}", "📱 Recargas: queda poco saldo",
+                                       f"Quedan ${saldo:,.2f} en la bolsa de recargas (aviso a menos de ${umbral:,.0f}). "
+                                       "Transfiere a la CLABE de recargas: PalmApp → Dinero → Recargas.", tag="iphone")
+            self._recargas_bajo = True
+
+    def entrar_recargas(self):
+        """Chip «Recargas ✗» del Tablero: abre el portal para entrar a mano (captcha). Al cerrarla se lee el saldo."""
+        self._cedix_visible = True
+        self._cedix.load_url(R.SALDOS)
+        self._cedix.show()
+        self._cedix.restore()
+
+    def _cerrar_recargas(self):
+        if self._saliendo:
+            return True
+        self._cedix_visible = False
+        threading.Timer(0, self._cedix.hide).start()
+        self._despertar_recargas.set()
+        return False
+
     # --- Foco: regresar a eleventa después de escanear en el widget ----------------------------------------------
     def _vigilar_foco(self):
         import time
@@ -257,7 +322,7 @@ class Contador:
             "autoinicio": autoinicio_activo() if getattr(sys, "frozen", False) else None,  # None: no aplica (desarrollo)
             "siempre_visible": self._cfg.get("siempre_visible", True),
             "version": VERSION, "nueva": self._nueva and {k: self._nueva.get(k) for k in ("versionName", "notas")},
-            "actualizando": self._actualizando,
+            "actualizando": self._actualizando, "recargas": self._recargas,
         }
 
     def escanear(self, codigo, desde_widget=False):
@@ -396,7 +461,7 @@ class Contador:
 
     def salir(self):
         self._saliendo = True
-        for w in (self._completa, self._widget):
+        for w in (self._completa, self._widget, self._cedix):
             w.destroy()
 
 
@@ -466,6 +531,12 @@ def main(c=None, instancia="ContadorTicketsLaPalma"):
         threading.Timer(0, c.al_widget).start()
         return False
     c._completa.events.closing += cerrar_completa
+    c._cedix = webview.create_window(
+        "Recargas · entra con el usuario de la tienda y luego cierra esta ventana", "about:blank", width=1000, height=720,
+        hidden=True)
+    c._cedix.events.loaded += c._cedix_listo.set
+    c._cedix.events.closing += c._cerrar_recargas
+    c._cedix.events.shown += lambda: _icono(c._cedix)
     webview.start(private_mode=False, storage_path=os.path.join(V.carpeta(), "webview"))
 
 

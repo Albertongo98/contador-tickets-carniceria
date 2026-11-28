@@ -129,14 +129,14 @@ class PalmApp:
                 f.write(bloque); leido += len(bloque)
                 if total: progreso(leido / total)
 
-    def avisar_duena(self, id_aviso, titulo, mensaje):
+    def avisar_duena(self, id_aviso, titulo, mensaje, tag="carniceria"):
         """Notificación urgente a la dueña en PalmApp (colección `avisos`; la entrega la función avisoNuevo).
         Con id fijo: si ya existe no se repite (Firestore responde ALREADY_EXISTS)."""
         if not self._token:
             with open(self.archivo, encoding="utf-8") as f:
                 self._refrescar(json.load(f)["refresh_token"])
         import time
-        campos = {"titulo": titulo, "mensaje": mensaje, "tag": "carniceria", "dispositivo": "contador-tickets",
+        campos = {"titulo": titulo, "mensaje": mensaje, "tag": tag, "dispositivo": "contador-tickets",
                   "creadoEn": int(time.time() * 1000), "enviado": False, "para": [], "alDueno": True,
                   "esMensaje": False, "via": "fcm", "urgente": True, "entregadoA": []}
         try:
@@ -147,13 +147,24 @@ class PalmApp:
                 self._token = None  # sesión vencida u otra falla: token nuevo en el siguiente intento
                 raise
 
+    def guardar_recargas(self, campos):
+        """Saldo de la bolsa de recargas → `recargas/estado` (lo escribe solo la caja; lo lee la dueña en PalmApp)."""
+        mascara = "&".join(f"updateMask.fieldPaths={k}" for k in campos)  # sin máscara PATCH borraría el saldo anterior
+        req = urllib.request.Request(f"{FIRESTORE}/recargas/estado?{mascara}",
+                                     json.dumps({"fields": {k: a_firestore(v) for k, v in campos.items()}}).encode(),
+                                     {"Content-Type": "application/json",
+                                      "Authorization": f"Bearer {self._token_fresco()}"}, method="PATCH")
+        _abrir(req)
+
 
 def a_firestore(v):
-    """Python → valor tipado de la API REST de Firestore (solo lo que usan los avisos)."""
+    """Python → valor tipado de la API REST de Firestore (lo que usan los avisos y recargas/estado)."""
     if isinstance(v, bool):
         return {"booleanValue": v}
     if isinstance(v, int):
         return {"integerValue": str(v)}
+    if isinstance(v, float):
+        return {"doubleValue": v}
     if isinstance(v, list):
         return {"arrayValue": {"values": [a_firestore(x) for x in v]}}
     return {"stringValue": str(v)}

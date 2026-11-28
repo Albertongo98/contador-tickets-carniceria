@@ -59,12 +59,20 @@ Ver `config.ejemplo.json`. El de la caja tiene la API key de Firebase y **no se 
 | `transparencia_widget` | 0.3 (muy transparente) a 1.0 (opaco). Por omisión 0.82 |
 | `regresar_foco` | `false` para no regresar a eleventa después de escanear |
 | `vista_inicial` | ventana completa: `escaner` o `tablero` |
+| `umbral_recargas` | saldo de la bolsa de recargas por debajo del cual se avisa a la dueña (por omisión `500`) |
+
+## Saldo de recargas (2.4)
+Cada 10 min el Contador abre, en una ventana oculta, la página de saldos del portal del proveedor de recargas y lee la
+fila «Recarga»; lo escribe en PalmApp (`recargas/estado`) y, si baja del umbral, avisa a la dueña (tag `iphone`). El
+portal pide captcha: la primera vez (y cuando caduque la sesión) se toca el chip **Recargas ✗** del Tablero, se entra
+con el usuario de la tienda y se cierra la ventana. Aquí no se guardan usuario, contraseña ni CLABE (`recargas.py`).
 
 ## Desarrollo
 ```
 pip install -r requirements.txt
 python test_verificar.py          # pruebas sin internet ni eleventa
 python test_palmapp.py            # la sesión con PalmApp se renueva sola
+python recargas.py                # lectura del saldo de recargas
 python app.py [--completa]        # widget (o ventana completa)
 pyinstaller SistemaTickets.spec   # → dist\SistemaTickets\ (portable)
 ```
