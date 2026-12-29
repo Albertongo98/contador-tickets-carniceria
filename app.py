@@ -30,11 +30,12 @@ import reporte
 import verificar as V
 from registro import Registro
 
-VERSION, VERSION_CODE = "2.8", 28  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
+VERSION, VERSION_CODE = "2.9", 29  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
 CADA = 60  # segundos entre revisiones automáticas
 CADA_VERSION = 6 * 3600  # buscar actualizaciones al abrir y cada 6 h
 CONTROL = re.compile(r"^(\d{6})\D(\d{1,5})$")  # HHmmss-folio (el lector puede mandar ' en vez de -)
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "index.html")
+V_UI = f"&v={VERSION_CODE}"  # sin esto WebView2 sigue mostrando días la página de la versión anterior (caché; pasó con la 2.8)
 TAMANOS = {"chico": (300, 94), "mediano": (380, 119), "grande": (480, 150)}  # recuadro flotante (Configuración)
 TAM_COMPLETA = (1000, 680)  # la primera vez; después se abre como la dejaron (ventana.json)
 OPACIDAD_REPOSO = 0.82  # widget en reposo (config: "transparencia_widget"); al pasar el mouse o con foco: opaco
@@ -677,10 +678,10 @@ def main(c=None, instancia="ContadorTicketsLaPalma"):
     v = _ventana_guardada()
     _VENTANA.update(v)
     c._widget = webview.create_window(
-        "Contador de Tickets", f"{UI}?modo=widget", js_api=c, width=tam[0], height=tam[1], x=x, y=y,
+        "Contador de Tickets", f"{UI}?modo=widget{V_UI}", js_api=c, width=tam[0], height=tam[1], x=x, y=y,
         frameless=True, easy_drag=True, on_top=True, resizable=False, min_size=(200, 60), background_color="#F5E2C0", hidden=completa)
     c._completa = webview.create_window(
-        "Contador de Tickets · Carnicería", f"{UI}?modo=completa", js_api=c, **v,
+        "Contador de Tickets · Carnicería", f"{UI}?modo=completa{V_UI}", js_api=c, **v,
         min_size=(420, 380), background_color="#F5E2C0", hidden=not completa)
     c._widget.events.shown += lambda: (_esquinas_redondas(c._widget), c.opacidad(False), _icono(c._widget), c._acomodar_widget())
     c._completa.events.shown += lambda: _icono(c._completa)
