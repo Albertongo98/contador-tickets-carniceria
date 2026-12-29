@@ -61,6 +61,11 @@ Ver `config.ejemplo.json`. El de la caja tiene la API key de Firebase y **no se 
 | `vista_inicial` | ventana completa: `escaner` o `tablero` |
 | `umbral_recargas` | saldo de la bolsa de recargas por debajo del cual se avisa a la dueña (por omisión `500`) |
 
+## Productos en PalmApp (2.7)
+
+Al abrir y cada 10 min publica en PalmApp el catálogo de eleventa (precio, existencia y, solo para la dueña, costo):
+`catalogo.py`, chip **Productos** del Tablero. eleventa sigue siendo solo lectura. Prueba: `python catalogo.py`.
+
 ## Saldo de recargas (2.4; lectura con cookies desde 2.6)
 Al abrir y cada 10 min el Contador descarga (urllib, con las cookies de la ventana oculta del portal) la página de saldos
 del proveedor de recargas y lee la fila «Recarga»; lo escribe en PalmApp (`recargas/estado`) y, si baja del umbral, avisa a la dueña (tag `iphone`). El

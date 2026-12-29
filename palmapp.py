@@ -6,6 +6,7 @@ tickets de carnicería. La sesión (refresh token) se guarda en `palmapp_sesion.
 """
 import json
 import os
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -49,6 +50,7 @@ class PalmApp:
     def __init__(self, api_key, archivo_sesion):
         self.key, self.archivo = api_key, archivo_sesion
         self._token = None
+        self._candado = threading.Lock()
 
     @property
     def conectado(self):
@@ -86,8 +88,7 @@ class PalmApp:
     def tickets_del_dia(self, fecha, reintentar=True):
         """Lista de tickets del día (dicts tal como los sube CarniceriaApp). [] si aún no hay ninguno."""
         if not self._token:
-            with open(self.archivo, encoding="utf-8") as f:
-                self._refrescar(json.load(f)["refresh_token"])
+            self._token_fresco()
         req = urllib.request.Request(f"{FIRESTORE}/ticketsCarniceria/{fecha}",
                                      headers={"Authorization": f"Bearer {self._token}"})
         try:
@@ -109,8 +110,9 @@ class PalmApp:
         self._token = None
 
     def _token_fresco(self):
-        with open(self.archivo, encoding="utf-8") as f:
-            return self._refrescar(json.load(f)["refresh_token"])
+        with self._candado:  # varios hilos renuevan al abrir: sin esto uno puede leer el archivo a medio escribir
+            with open(self.archivo, encoding="utf-8") as f:
+                return self._refrescar(json.load(f)["refresh_token"])
 
     def version_publicada(self, app="contador"):
         """La última versión publicada (config/versiones.<app>, la escribe tools/publicar_version.py de PalmApp), o None."""
@@ -133,8 +135,7 @@ class PalmApp:
         """Notificación urgente a la dueña en PalmApp (colección `avisos`; la entrega la función avisoNuevo).
         Con id fijo: si ya existe no se repite (Firestore responde ALREADY_EXISTS)."""
         if not self._token:
-            with open(self.archivo, encoding="utf-8") as f:
-                self._refrescar(json.load(f)["refresh_token"])
+            self._token_fresco()
         import time
         campos = {"titulo": titulo, "mensaje": mensaje, "tag": tag, "dispositivo": "contador-tickets",
                   "creadoEn": int(time.time() * 1000), "enviado": False, "para": [], "alDueno": True,
@@ -156,9 +157,24 @@ class PalmApp:
                                       "Authorization": f"Bearer {self._token_fresco()}"}, method="PATCH")
         _abrir(req)
 
+    def guardador(self):
+        """guardar(ruta, campos) que reemplaza el documento completo, con un solo token para toda la tanda."""
+        token = self._token_fresco()
+
+        def guardar(ruta, campos):
+            _abrir(urllib.request.Request(f"{FIRESTORE}/{ruta}",
+                                          json.dumps({"fields": a_firestore(campos)["mapValue"]["fields"]}).encode(),
+                                          {"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+                                          method="PATCH"))
+        return guardar
+
 
 def a_firestore(v):
-    """Python → valor tipado de la API REST de Firestore (lo que usan los avisos y recargas/estado)."""
+    """Python → valor tipado de la API REST de Firestore (avisos, recargas/estado y productos)."""
+    if v is None:
+        return {"nullValue": None}
+    if isinstance(v, dict):
+        return {"mapValue": {"fields": {k: a_firestore(x) for k, x in v.items()}}}
     if isinstance(v, bool):
         return {"booleanValue": v}
     if isinstance(v, int):

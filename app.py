@@ -22,11 +22,12 @@ from ctypes import wintypes
 
 import webview
 
+import catalogo as K
 import recargas as R
 import verificar as V
 from registro import Registro
 
-VERSION, VERSION_CODE = "2.6", 26  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
+VERSION, VERSION_CODE = "2.7", 27  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
 CADA = 60  # segundos entre revisiones automáticas
 CADA_VERSION = 6 * 3600  # buscar actualizaciones al abrir y cada 6 h
 CONTROL = re.compile(r"^(\d{6})\D(\d{1,5})$")  # HHmmss-folio (el lector puede mandar ' en vez de -)
@@ -123,6 +124,8 @@ class Contador:
         self._recargas = {"texto": "Recargas: consultando…", "mal": False}  # chip del Tablero
         self._recargas_bajo = False  # ya se avisó esta bajada (vuelve a avisar si sube y baja otra vez, o al reiniciar)
         threading.Thread(target=self._vigilar_recargas, daemon=True).start()
+        self._catalogo = {"texto": "Productos: consultando…", "mal": False}  # chip del Tablero
+        threading.Thread(target=self._vigilar_catalogo, daemon=True).start()
 
     # --- Actualizaciones (Storage + config/versiones de PalmApp) -----------------------------------------------
     def _vigilar_version(self):
@@ -266,6 +269,29 @@ class Contador:
                                        "Transfiere a la CLABE de recargas: PalmApp → Dinero → Recargas.", tag="iphone")
             self._recargas_bajo = True
 
+    # --- Catálogo de eleventa para PalmApp (catalogo.py) -----------------------------------------------------------
+    def _vigilar_catalogo(self):
+        subidos = {}  # lo ya publicado; al reiniciar se sube todo otra vez (~50 documentos)
+        while not self._saliendo:
+            try:
+                self._publicar_catalogo(subidos)
+            except Exception as e:  # nunca tumbar el Contador: se reintenta en la siguiente vuelta
+                self._catalogo = {"texto": f"Productos ✗ {str(e)[:60]}", "mal": True}
+            time.sleep(K.CADA)
+
+    def _publicar_catalogo(self, subidos):
+        if not (self._palmapp and self._palmapp.conectado and self._cfg.get("eleventa")):
+            self._catalogo = {"texto": "Productos · sin PalmApp", "mal": True}
+            return
+        import eleventa
+        con = V.conectar_eleventa(self._cfg)
+        try:
+            productos = eleventa.productos(con)
+        finally:
+            con.close()
+        K.publicar(productos, subidos, self._palmapp.guardador(), int(time.time() * 1000))
+        self._catalogo = {"texto": f"Productos {len(productos):,} · {V.ahora_juarez():%H:%M}", "mal": False}
+
     def _enviar_recargas(self):
         """El saldo se ve en el Tablero aunque falte PalmApp; a PalmApp (y los avisos) solo si esta caja está conectada."""
         if self._palmapp and self._palmapp.conectado:
@@ -339,6 +365,7 @@ class Contador:
             "siempre_visible": self._cfg.get("siempre_visible", True),
             "version": VERSION, "nueva": self._nueva and {k: self._nueva.get(k) for k in ("versionName", "notas")},
             "actualizando": self._actualizando, "recargas": self._recargas,
+            "catalogo": self._catalogo,
         }
 
     def escanear(self, codigo, desde_widget=False):

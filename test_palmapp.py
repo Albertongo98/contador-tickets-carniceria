@@ -32,4 +32,12 @@ except ErrorPalmApp:
 palmapp._abrir = lambda req: (_ for _ in ()).throw(ErrorPalmApp("not found", 404))
 p._token = "nuevo"
 assert p.tickets_del_dia("2026-11-26") == []
+
+# Catálogo: ida y vuelta de los tipos (existencia None = no lleva inventario) y PATCH del documento completo
+item = {"codigo": "1056", "precio": 189.0, "existencia": None, "granel": True}
+assert palmapp.valor(palmapp.a_firestore({"items": [item]})) == {"items": [item]}
+pedidos = []
+palmapp._abrir = pedidos.append
+p.guardador()("productos/000", {"items": [item]})
+assert pedidos[0].get_method() == "PATCH" and pedidos[0].full_url.endswith("/documents/productos/000")
 print("ok")

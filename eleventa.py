@@ -58,3 +58,19 @@ def primer_id_desde(con, fecha):
         else:
             alto = medio
     return bajo
+
+
+PRODUCTOS = """
+SELECT p.ID, TRIM(p.CODIGO), TRIM(p.DESCRIPCION), p.PFINAL, p.PCOSTO, p.TVENTA, p.USA_INVENTARIO, b.CANTIDAD_ACTUAL
+FROM PRODUCTOS p LEFT JOIN INVENTARIO_BALANCES b ON b.PRODUCTO_ID = p.ID AND b.ALMACEN_ID = 1
+WHERE p.ELIMINADO_EN IS NULL ORDER BY p.ID"""
+
+
+def productos(con):
+    """Catálogo vigente (~6,200 filas, 0.1 s). Precio = PFINAL, lo que cobra la caja (PVENTA va sin impuesto). La
+    existencia sale de INVENTARIO_BALANCES (PRODUCTOS.DINVENTARIO está vacío o viejo); None si no lleva inventario."""
+    cur = con.cursor()
+    cur.execute(PRODUCTOS)
+    return [{"id": i, "codigo": cod, "nombre": nom or "", "precio": round(pf or 0, 2), "costo": round(co or 0, 2),
+             "granel": tv == "D", "existencia": round(ex or 0, 3) if inv == "t" else None}
+            for i, cod, nom, pf, co, tv, inv, ex in cur]
