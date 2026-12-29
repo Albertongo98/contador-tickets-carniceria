@@ -17,11 +17,13 @@ y una **notificación urgente a la dueña** en PalmApp.
 ## Ventanas
 - **Widget** (abre al iniciar Windows): tarjeta flotante, siempre encima, translúcida en reposo. La cajera le da clic,
   escanea el ticket y el programa le **regresa el foco a eleventa solo** (el mismo lector sirve para los dos).
-  Muestra los tickets en camino y una **luz roja** si hay algo por revisar (clic → Tablero). No suena.
+  Muestra los tickets en camino y una **luz roja** si hay algo por revisar (clic → Tablero). Tres tamaños en
+  Configuración (chico por omisión). Con un **mensaje** de PalmApp sin leer se pone rojo y suena (cada minuto, 5 veces).
 - **Ventana completa** (⤢ en el widget):
   - *Escáner*: barra de escaneo, **pendientes por escanear** y **en qué ticket vamos**.
   - *Tablero*: por revisar en cámaras, lista del día, estado de las fuentes, imprimir reporte, abrir con Windows.
-  Cerrarla regresa al widget; "Cerrar programa" (con confirmación) lo cierra de verdad.
+  - *Mensajes*: escribir a cada usuario de PalmApp o a todos, como «Caja» y con el nombre de quien está en turno (sin PIN).
+  Recuerda el tamaño y el lugar en que la dejan (`ventana.json`). Cerrarla regresa al widget; "Cerrar programa" (con confirmación) lo cierra de verdad.
 
 ## Estados de un ticket
 | Estado | Significa | ¿Alarma? |
@@ -57,6 +59,7 @@ Ver `config.ejemplo.json`. El de la caja tiene la API key de Firebase y **no se 
 | `eleventa` | `127.0.0.1:C:\...\PDVDATA.FDB` — **siempre por el servidor**; abrir el archivo directo bloquearía la caja |
 | `fbclient` | cliente de Firebird, relativo al programa (`firebird\fbembed.dll`) |
 | `transparencia_widget` | 0.3 (muy transparente) a 1.0 (opaco). Por omisión 0.82 |
+| `tam_widget` | `chico`, `mediano` o `grande` (se cambia en Configuración) |
 | `regresar_foco` | `false` para no regresar a eleventa después de escanear |
 | `vista_inicial` | ventana completa: `escaner` o `tablero` |
 | `umbral_recargas` | saldo de la bolsa de recargas por debajo del cual se avisa a la dueña (por omisión `500`) |

@@ -157,6 +157,53 @@ class PalmApp:
                                       "Authorization": f"Bearer {self._token_fresco()}"}, method="PATCH")
         _abrir(req)
 
+    # --- Mensajes (mensajes.py) ---
+    def _pedir(self, url, cuerpo=None, reintentar=True):
+        if not self._token:
+            self._token_fresco()
+        try:
+            return _post(url, cuerpo, self._token) if cuerpo is not None else _abrir(
+                urllib.request.Request(url, headers={"Authorization": f"Bearer {self._token}"}))
+        except ErrorPalmApp as e:
+            if reintentar and e.codigo in (401, 403):  # el token vence cada hora
+                self._token = None
+                return self._pedir(url, cuerpo, reintentar=False)
+            raise
+
+    def consultar(self, coleccion, filtros):
+        """Documentos (con su `id`) que cumplen todos los filtros (campo, operador, valor)."""
+        uno = lambda c, op, v: ({"unaryFilter": {"field": {"fieldPath": c}, "op": op}} if op == "IS_NULL" else
+                                {"fieldFilter": {"field": {"fieldPath": c}, "op": op, "value": a_firestore(v)}})
+        q = {"from": [{"collectionId": coleccion}]}
+        if filtros:
+            q["where"] = {"compositeFilter": {"op": "AND", "filters": [uno(*f) for f in filtros]}}
+        r = self._pedir(f"{FIRESTORE}:runQuery", {"structuredQuery": q})
+        return [_con_id(x["document"]) for x in r if "document" in x]
+
+    def leer(self, ruta):
+        try:
+            return _con_id(self._pedir(f"{FIRESTORE}/{urllib.parse.quote(ruta)}"))
+        except ErrorPalmApp as e:
+            if e.codigo == 404:
+                return None
+            raise
+
+    def crear(self, coleccion, id_, campos):
+        """Con id propio: si la respuesta se perdió por el internet y se repite, no queda dos veces."""
+        try:
+            self._pedir(f"{FIRESTORE}/{coleccion}?documentId={id_}", {"fields": a_firestore(campos)["mapValue"]["fields"]})
+        except ErrorPalmApp as e:
+            if e.codigo != 409:
+                raise
+
+    def marcar_leido(self, id_, persona, directo):
+        base = FIRESTORE.split("/v1/")[1]
+        self._pedir(f"{FIRESTORE}:commit", {"writes": [{"transform": {"document": f"{base}/chat/{id_}", "fieldTransforms": [
+            {"fieldPath": "leidoPor", "appendMissingElements": {"values": [a_firestore(persona)]}}]}}]})
+        if directo:
+            self._pedir(f"{FIRESTORE}:commit", {"writes": [{"update": {"name": f"{base}/alertasChat/{id_}",
+                        "fields": {"visto": a_firestore(True)}}, "updateMask": {"fieldPaths": ["visto"]}, "currentDocument": {"exists": True}}]})
+
     def guardador(self):
         """guardar(ruta, campos) que reemplaza el documento completo, con un solo token para toda la tanda."""
         token = self._token_fresco()
@@ -167,6 +214,10 @@ class PalmApp:
                                           {"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
                                           method="PATCH"))
         return guardar
+
+
+def _con_id(doc):
+    return {**valor({"mapValue": doc}), "id": doc["name"].rsplit("/", 1)[1]}
 
 
 def a_firestore(v):

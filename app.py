@@ -18,11 +18,13 @@ import tempfile
 import threading
 import time
 import winreg
+import winsound
 from ctypes import wintypes
 
 import webview
 
 import catalogo as K
+import mensajes as M
 import recargas as R
 import reporte
 import verificar as V
@@ -33,12 +35,15 @@ CADA = 60  # segundos entre revisiones automáticas
 CADA_VERSION = 6 * 3600  # buscar actualizaciones al abrir y cada 6 h
 CONTROL = re.compile(r"^(\d{6})\D(\d{1,5})$")  # HHmmss-folio (el lector puede mandar ' en vez de -)
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "index.html")
-TAM_WIDGET = (480, 150)
+TAMANOS = {"chico": (300, 94), "mediano": (380, 119), "grande": (480, 150)}  # recuadro flotante (Configuración)
+TAM_COMPLETA = (1000, 680)  # la primera vez; después se abre como la dejaron (ventana.json)
 OPACIDAD_REPOSO = 0.82  # widget en reposo (config: "transparencia_widget"); al pasar el mouse o con foco: opaco
 
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 NOMBRE_RUN = "ContadorTicketsLaPalma"
 user32 = ctypes.windll.user32
+user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+user32.MonitorFromPoint.restype = wintypes.HMONITOR
 dwmapi = ctypes.windll.dwmapi
 
 
@@ -125,6 +130,9 @@ class Contador:
         self._recargas = {"texto": "Recargas: consultando…", "mal": False}  # chip del Tablero
         self._recargas_bajo = False  # ya se avisó esta bajada (vuelve a avisar si sube y baja otra vez, o al reiniciar)
         threading.Thread(target=self._vigilar_recargas, daemon=True).start()
+        self._mensajes = M.Mensajes(self._palmapp) if self._palmapp else None
+        self._personas = []
+        threading.Thread(target=self._vigilar_mensajes, daemon=True).start()
         self._catalogo = {"texto": "Productos: consultando…", "mal": False}  # chip del Tablero
         threading.Thread(target=self._vigilar_catalogo, daemon=True).start()
 
@@ -270,6 +278,47 @@ class Contador:
                                        "Transfiere a la CLABE de recargas: PalmApp → Dinero → Recargas.", tag="iphone")
             self._recargas_bajo = True
 
+    # --- Mensajes de PalmApp (mensajes.py) ---------------------------------------------------------------------------
+    def _vigilar_mensajes(self):
+        ultimo, veces, sonado, personas = None, 0, 0, 0
+        while not self._saliendo:
+            try:
+                if self._mensajes and self._palmapp.conectado:
+                    if time.time() - personas > 3600:
+                        self._personas, personas = self._mensajes.personas(), time.time()
+                    self._mensajes.vuelta()
+                    r = self._mensajes.resumen()
+                    if r["id"] != ultimo:
+                        ultimo, veces, sonado = r["id"], 0, 0
+                    # Suena al llegar y cada minuto, cinco veces, mientras nadie lo lea.
+                    if r["n"] and veces < 5 and time.time() - sonado > 60:
+                        veces, sonado = veces + 1, time.time()
+                        winsound.PlaySound("SystemExclamation", winsound.SND_ALIAS | winsound.SND_ASYNC)
+            except Exception:
+                pass  # sin internet: se reintenta en la siguiente vuelta; nunca tumbar el Contador
+            time.sleep(M.CADA)
+
+    def mensajes(self):
+        return {"personas": self._personas, "conversaciones": self._mensajes.conversaciones() if self._mensajes else {}}
+
+    def enviar_mensaje(self, para, texto):
+        try:
+            if not (self._mensajes and self._palmapp.conectado):
+                raise ValueError("Primero conecta esta caja con PalmApp (Tablero).")
+            self._mensajes.enviar(para, texto or "")
+            return {"ok": True, "mensaje": "Enviado"}
+        except Exception as e:
+            return {"ok": False, "mensaje": f"No se envió: {e}"}
+
+    def leer_mensajes(self, con):
+        try:
+            self._mensajes.leido(con)
+        except Exception:
+            pass  # sin internet: sigue como no leído y se reintenta
+
+    def ocultar_mensaje(self, id_):
+        self._mensajes.ocultar(id_)
+
     # --- Catálogo de eleventa para PalmApp (catalogo.py) -----------------------------------------------------------
     def _vigilar_catalogo(self):
         ventas = {}   # días de venta ya enviados
@@ -372,7 +421,8 @@ class Contador:
             "siempre_visible": self._cfg.get("siempre_visible", True),
             "version": VERSION, "nueva": self._nueva and {k: self._nueva.get(k) for k in ("versionName", "notas")},
             "actualizando": self._actualizando, "recargas": self._recargas,
-            "catalogo": self._catalogo,
+            "catalogo": self._catalogo, "tam_widget": self._tam_widget(),
+            "mensajes": self._mensajes.resumen() if self._mensajes else {"n": 0},
         }
 
     def escanear(self, codigo, desde_widget=False):
@@ -404,6 +454,37 @@ class Contador:
         self._cfg = cfg
         self._al_frente(bool(activo))
         return {"ok": True, "mensaje": "El widget queda siempre visible" if activo else "El widget ya no queda encima"}
+
+    def _tam_widget(self):
+        t = self._cfg.get("tam_widget")
+        return t if t in TAMANOS else "chico"
+
+    def _acomodar_widget(self):
+        """Le da su tamaño exacto y, si con eso se sale de la pantalla, lo mete."""
+        try:
+            self._widget.resize(*TAMANOS[self._tam_widget()])
+            h, r = ctypes.c_void_p(self._widget.native.Handle.ToInt64()), wintypes.RECT()
+            user32.GetWindowRect(h, ctypes.byref(r))
+            x0, y0, ancho, alto = (user32.GetSystemMetrics(n) for n in (76, 77, 78, 79))  # todas las pantallas juntas
+            x = max(x0, min(r.left, x0 + ancho - (r.right - r.left)))
+            y = max(y0, min(r.top, y0 + alto - (r.bottom - r.top)))
+            if (x, y) != (r.left, r.top):
+                user32.SetWindowPos(h, None, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010)  # NOSIZE | NOZORDER | NOACTIVATE
+        except Exception:
+            pass
+
+    def tam_widget(self, tam):
+        """Tamaño del recuadro flotante: todo su contenido crece o se achica con él. Se guarda en config.json."""
+        if tam not in TAMANOS:
+            return {"ok": False, "mensaje": "Tamaño no válido"}
+        cfg = {**self._cfg, "tam_widget": tam}
+        try:
+            V.guardar_config(cfg)
+        except OSError as e:
+            return {"ok": False, "mensaje": f"No se pudo guardar: {e}"}
+        self._cfg = cfg
+        self._acomodar_widget()
+        return {"ok": True, "mensaje": f"Recuadro {tam}"}
 
     def autoinicio(self, activo):
         try:
@@ -498,9 +579,9 @@ class Contador:
         except Exception:
             pass
 
-    def abrir(self, vista="tablero"):
+    def abrir(self, vista="tablero", con=None):
         """Del widget a la ventana completa."""
-        self._completa.evaluate_js(f"mostrarVista({json.dumps(vista)})")
+        self._completa.evaluate_js(f"mostrarVista({json.dumps(vista)}, {json.dumps(con)})")
         self._completa.show()
         self._completa.restore()
         self._widget.hide()
@@ -536,14 +617,41 @@ def _icono(ventana):
         pass
 
 
-def _posicion_guardada():
+_VENTANA = {}
+
+
+def _ventana_guardada():
+    """Tamaño y lugar en que dejaron la ventana completa (ventana.json)."""
+    v = dict(zip(("width", "height"), TAM_COMPLETA))
+    try:
+        with open(os.path.join(V.carpeta(), "ventana.json"), encoding="utf-8") as f:
+            v.update({k: int(x) for k, x in json.load(f).items() if k in ("width", "height", "x", "y")})
+    except Exception:
+        pass
+    if "x" in v and "y" in v and not user32.MonitorFromPoint(wintypes.POINT(v["x"] + 60, v["y"] + 20), 0):
+        v.pop("x"), v.pop("y")  # estaba en una pantalla que ya no está: que Windows la centre
+    return v
+
+
+def _guardar_ventana(**cambios):
+    if cambios.get("x", 0) <= -30000 or cambios.get("width", 999) < 300:
+        return  # Windows manda -32000 al minimizar
+    try:
+        with open(os.path.join(V.carpeta(), "ventana.json"), "w", encoding="utf-8") as f:
+            _VENTANA.update(cambios)
+            json.dump(_VENTANA, f)
+    except Exception:
+        pass
+
+
+def _posicion_guardada(tam):
     try:
         with open(os.path.join(V.carpeta(), "widget.json"), encoding="utf-8") as f:
             p = json.load(f)
         return p["x"], p["y"]
     except Exception:
         ancho, alto = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
-        return ancho - TAM_WIDGET[0] - 24, alto - TAM_WIDGET[1] - 72  # esquina inferior derecha
+        return ancho - tam[0] - 24, alto - tam[1] - 72  # esquina inferior derecha
 
 
 def _guardar_posicion(x, y):
@@ -564,16 +672,21 @@ def main(c=None, instancia="ContadorTicketsLaPalma"):
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LaPalma.ContadorTickets")
     c = c or Contador()
     completa = "--completa" in sys.argv
-    x, y = _posicion_guardada()
+    tam = TAMANOS[c._tam_widget()]
+    x, y = _posicion_guardada(tam)
+    v = _ventana_guardada()
+    _VENTANA.update(v)
     c._widget = webview.create_window(
-        "Contador de Tickets", f"{UI}?modo=widget", js_api=c, width=TAM_WIDGET[0], height=TAM_WIDGET[1], x=x, y=y,
-        frameless=True, easy_drag=True, on_top=True, resizable=False, background_color="#F5E2C0", hidden=completa)
+        "Contador de Tickets", f"{UI}?modo=widget", js_api=c, width=tam[0], height=tam[1], x=x, y=y,
+        frameless=True, easy_drag=True, on_top=True, resizable=False, min_size=(200, 60), background_color="#F5E2C0", hidden=completa)
     c._completa = webview.create_window(
-        "Contador de Tickets · Carnicería", f"{UI}?modo=completa", js_api=c, width=1180, height=800,
-        min_size=(720, 520), background_color="#F5E2C0", hidden=not completa)
-    c._widget.events.shown += lambda: (_esquinas_redondas(c._widget), c.opacidad(False), _icono(c._widget))
+        "Contador de Tickets · Carnicería", f"{UI}?modo=completa", js_api=c, **v,
+        min_size=(420, 380), background_color="#F5E2C0", hidden=not completa)
+    c._widget.events.shown += lambda: (_esquinas_redondas(c._widget), c.opacidad(False), _icono(c._widget), c._acomodar_widget())
     c._completa.events.shown += lambda: _icono(c._completa)
     c._widget.events.moved += _guardar_posicion
+    c._completa.events.resized += lambda w, h: _guardar_ventana(width=w, height=h)
+    c._completa.events.moved += lambda x, y: _guardar_ventana(x=x, y=y)
 
     def cerrar_completa():  # cerrar la ventana grande regresa al widget; el programa sigue vigilando
         if c._saliendo:
