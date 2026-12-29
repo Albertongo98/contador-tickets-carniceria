@@ -1,5 +1,7 @@
 """Lector de eleventa (Firebird). SOLO LECTURA, incremental por ID (CLAUDE.md regla 1 y 4)."""
 import os
+import re
+import time
 from datetime import datetime
 
 import fdb
@@ -93,4 +95,91 @@ def productos(con):
             "precioAnterior": None if imp else _positivo(pv_ant),
             "mayoreo": _positivo(may), "minimo": _positivo(minimo, 3),
             "impuesto": ", ".join(impuestos.get(x, f"impuesto {x}") for x in imp)})
+    return res
+
+
+FISCALES = (1, 2, 52, 99, 100, 101)  # sin departamento, comunes, recargas y los 3 fiscales: no dicen el departamento de antes
+CORTE_DEPTOS = datetime(2026, 6, 2)  # el 1-jun-2026 se borraron los departamentos de antes
+DEPTOS_ANTES = """
+SELECT TRIM(PRODUCTO_CODIGO), DEPARTAMENTO_ID, MAX(ID) FROM VENTATICKETS_ARTICULOS
+WHERE ID > ? AND ID <= ? GROUP BY 1, 2"""
+
+
+def nombre_depto(nombre):
+    """«Coca Cola tasa 0% Eliminado 01/06/2026 09:08:07» → «Coca Cola»: la división por impuesto no le sirve a la dueña."""
+    n = re.sub(r"\s*\(?Eliminado \d.*", "", (nombre or "").strip())
+    n = re.sub(r"\s+(IEPS|IVA|tasa 0%)$", "", n, flags=re.I).strip()
+    return n[:1].upper() + n[1:]
+
+
+def departamentos_antes(con, pausa=0.2):
+    """{código: departamento que tenía antes del 1-jun-2026}, según su última venta. Recorre dos años de ventas en
+    tramos con pausa (~900 mil renglones): correrlo una sola vez, con la tienda cerrada, y guardar el resultado."""
+    cur = con.cursor()
+    cur.execute("SELECT ID, NOMBRE FROM DEPARTAMENTOS")
+    nombres = {i: nombre_depto(n) for i, n in cur}
+    ultimo, desde, fin = {}, primer_id_desde(con, datetime(2024, 6, 1)), primer_id_desde(con, CORTE_DEPTOS)
+    while desde < fin:
+        hasta = min(desde + 50_000, fin)
+        cur.execute(DEPTOS_ANTES, (desde, hasta))
+        for cod, dep, id_ in cur:
+            if dep in nombres and dep not in FISCALES and id_ > ultimo.get(cod, (0,))[0]:
+                ultimo[cod] = (id_, nombres[dep])
+        desde = hasta
+        time.sleep(pausa)
+    return {cod: nombre for cod, (_, nombre) in ultimo.items()}
+
+
+TURNOS = """
+SELECT ID, INICIO_EN, TERMINO_EN, NUMERO_VENTAS, VENTAS_EFECTIVO, VENTAS_TARJETA, VENTAS_CREDITO,
+       COALESCE(VENTAS_TRANSFERENCIA, 0) + COALESCE(VENTAS_CHEQUE, 0) + COALESCE(VENTAS_VALES, 0),
+       COALESCE(DEVOLUCIONES_VENTAS_EFECTIVO, 0) + COALESCE(DEVOLUCIONES_VENTAS_TARJETA, 0)
+       + COALESCE(DEVOLUCIONES_VENTAS_CREDITO, 0) + COALESCE(DEVOLUCIONES_VENTAS_VALES, 0)
+       + COALESCE(DEVOLUCIONES_VENTAS_TRANS, 0) + COALESCE(DEVOLUCIONES_VENTAS_CHEQUE, 0)
+FROM TURNOS WHERE ID > (SELECT MAX(ID) FROM TURNOS) - ? ORDER BY ID"""
+
+
+def turnos(con, desde, ultimos=100):
+    """{día en que abrió: [turno]} a partir de `desde` (datetime). Solo mira los `ultimos` turnos (2 o 3 por día)."""
+    cur = con.cursor()
+    cur.execute(TURNOS, (ultimos,))
+    dias = {}
+    for id_, ini, fin, n, *montos in cur:
+        if ini and ini >= desde:
+            montos = [round(float(m or 0), 2) for m in montos]
+            dias.setdefault(ini.date(), []).append(
+                {"id": id_, "cerrado": fin is not None, "tickets": n or 0,
+                 **dict(zip(("efectivo", "tarjeta", "credito", "otros", "devoluciones"), montos))})
+    return dias
+
+
+VENTAS = """
+SELECT t.TURNO_ID, TRIM(a.PRODUCTO_CODIGO), a.DEPARTAMENTO_ID, SUM(a.TOTAL_ARTICULO)
+FROM VENTATICKETS_ARTICULOS a JOIN VENTATICKETS t ON t.ID = a.TICKET_ID
+WHERE a.ID > ? AND t.ESTA_CANCELADO = 'f' AND t.ESTA_ABIERTO = 'f' GROUP BY 1, 2, 3"""
+
+
+def ventas_por_dia(con, dias, deptos):
+    """Venta de cada día de `dias` (de `turnos()`) por departamento. Se agrupa por TURNO, no por fecha: así cuadra con el
+    corte de eleventa. `total` es el del corte; si los renglones suman otra cosa, la `diferencia` se dice, no se esconde."""
+    if not dias:
+        return []
+    cur = con.cursor()
+    cur.execute(VENTAS, (primer_id_desde(con, datetime.combine(min(dias), datetime.min.time())),))
+    dia_de = {t["id"]: dia for dia, ts in dias.items() for t in ts}
+    sumas = {dia: {} for dia in dias}
+    for turno, cod, dep, importe in cur:
+        if turno in dia_de:
+            nombre = "Recargas" if dep == 52 else deptos.get(cod, "Sin departamento")
+            s = sumas[dia_de[turno]]
+            s[nombre] = s.get(nombre, 0) + float(importe or 0)
+    res = []
+    for dia, ts in sorted(dias.items()):
+        d = {k: round(sum(t[k] for t in ts), 2) for k in ("efectivo", "tarjeta", "credito", "otros", "devoluciones")}
+        total = round(d["efectivo"] + d["tarjeta"] + d["credito"] + d["otros"] - d["devoluciones"], 2)
+        res.append({"fecha": str(dia), "cerrado": all(t["cerrado"] for t in ts), "total": total,
+                    "tickets": sum(t["tickets"] for t in ts), **d,
+                    "diferencia": round(sum(sumas[dia].values()) - total, 2) + 0.0,
+                    "departamentos": [{"nombre": n, "total": round(v, 2)} for n, v in
+                                      sorted(sumas[dia].items(), key=lambda x: -x[1]) if round(v, 2)]})
     return res

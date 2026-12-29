@@ -24,10 +24,11 @@ import webview
 
 import catalogo as K
 import recargas as R
+import reporte
 import verificar as V
 from registro import Registro
 
-VERSION, VERSION_CODE = "2.7", 27  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
+VERSION, VERSION_CODE = "2.8", 28  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
 CADA = 60  # segundos entre revisiones automáticas
 CADA_VERSION = 6 * 3600  # buscar actualizaciones al abrir y cada 6 h
 CONTROL = re.compile(r"^(\d{6})\D(\d{1,5})$")  # HHmmss-folio (el lector puede mandar ' en vez de -)
@@ -271,15 +272,16 @@ class Contador:
 
     # --- Catálogo de eleventa para PalmApp (catalogo.py) -----------------------------------------------------------
     def _vigilar_catalogo(self):
+        ventas = {}   # días de venta ya enviados
         subidos = {}  # lo ya publicado; al reiniciar se sube todo otra vez (~50 documentos)
         while not self._saliendo:
             try:
-                self._publicar_catalogo(subidos)
+                self._publicar_catalogo(subidos, ventas)
             except Exception as e:  # nunca tumbar el Contador: se reintenta en la siguiente vuelta
                 self._catalogo = {"texto": f"Productos ✗ {str(e)[:60]}", "mal": True}
             time.sleep(K.CADA)
 
-    def _publicar_catalogo(self, subidos):
+    def _publicar_catalogo(self, subidos, ventas):
         if not (self._palmapp and self._palmapp.conectado and self._cfg.get("eleventa")):
             self._catalogo = {"texto": "Productos · sin PalmApp", "mal": True}
             return
@@ -287,10 +289,15 @@ class Contador:
         con = V.conectar_eleventa(self._cfg)
         try:
             productos = eleventa.productos(con)
+            guardar, ahora, ms = self._palmapp.guardador(), V.ahora_juarez(), int(time.time() * 1000)
+            K.publicar(productos, subidos, guardar, ms)
+            self._catalogo = {"texto": f"Productos {len(productos):,} · {ahora:%H:%M}", "mal": False}
+            try:  # aparte: si falla el reporte de ventas, los productos ya quedaron al día
+                reporte.publicar(con, ventas, guardar, ahora, ms, os.path.join(V.carpeta(), "departamentos.json"))
+            except Exception as e:
+                self._catalogo = {"texto": self._catalogo["texto"] + f" · Ventas ✗ {str(e)[:60]}", "mal": True}
         finally:
             con.close()
-        K.publicar(productos, subidos, self._palmapp.guardador(), int(time.time() * 1000))
-        self._catalogo = {"texto": f"Productos {len(productos):,} · {V.ahora_juarez():%H:%M}", "mal": False}
 
     def _enviar_recargas(self):
         """El saldo se ve en el Tablero aunque falte PalmApp; a PalmApp (y los avisos) solo si esta caja está conectada."""
