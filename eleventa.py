@@ -61,16 +61,36 @@ def primer_id_desde(con, fecha):
 
 
 PRODUCTOS = """
-SELECT p.ID, TRIM(p.CODIGO), TRIM(p.DESCRIPCION), p.PFINAL, p.PCOSTO, p.TVENTA, p.USA_INVENTARIO, b.CANTIDAD_ACTUAL
+SELECT p.ID, TRIM(p.CODIGO), TRIM(p.DESCRIPCION), p.PFINAL, p.PVENTA, p.PCOSTO, p.PCOSTO_ANTERIOR, p.PVENTA_ANTERIOR,
+       p.PMAYOREOFINAL, p.DINVMINIMO, p.IMPUESTOS, p.TVENTA, p.USA_INVENTARIO, b.CANTIDAD_ACTUAL
 FROM PRODUCTOS p LEFT JOIN INVENTARIO_BALANCES b ON b.PRODUCTO_ID = p.ID AND b.ALMACEN_ID = 1
 WHERE p.ELIMINADO_EN IS NULL ORDER BY p.ID"""
 
 
+def _positivo(v, decimales=2):
+    v = round(v or 0, decimales)
+    return v if v > 0 else None
+
+
 def productos(con):
-    """Catálogo vigente (~6,200 filas, 0.1 s). Precio = PFINAL, lo que cobra la caja (PVENTA va sin impuesto). La
-    existencia sale de INVENTARIO_BALANCES (PRODUCTOS.DINVENTARIO está vacío o viejo); None si no lleva inventario."""
+    """Catálogo vigente (~6,200 filas, 0.2 s). Precio = PFINAL, lo que cobra la caja (PVENTA va sin impuesto). La
+    existencia sale de INVENTARIO_BALANCES (PRODUCTOS.DINVENTARIO está vacío o viejo); None si no lleva inventario.
+    Ganancia = PVENTA (sin impuesto) - costo, como la calcula eleventa en cada venta; None si no tiene costo."""
     cur = con.cursor()
+    cur.execute("SELECT ID, TRIM(NOMBRE), PORCENTAJE FROM IMPUESTOS")
+    impuestos = {str(i): f"{nombre} {pct:g}%" for i, nombre, pct in cur}
     cur.execute(PRODUCTOS)
-    return [{"id": i, "codigo": cod, "nombre": nom or "", "precio": round(pf or 0, 2), "costo": round(co or 0, 2),
-             "granel": tv == "D", "existencia": round(ex or 0, 3) if inv == "t" else None}
-            for i, cod, nom, pf, co, tv, inv, ex in cur]
+    res = []
+    for i, cod, nom, pf, pv, co, co_ant, pv_ant, may, minimo, imp, tv, inv, ex in cur:
+        costo = _positivo(co)
+        imp = [x for x in (imp or "").split(",") if x.strip()]
+        res.append({
+            "id": i, "codigo": cod, "nombre": nom or "", "precio": round(pf or 0, 2), "granel": tv == "D",
+            "existencia": round(ex or 0, 3) if inv == "t" else None,
+            "costo": costo, "costoAnterior": _positivo(co_ant),
+            "ganancia": round((pv or 0) - co, 2) if costo else None,
+            # Con impuesto no se manda: eleventa lo guardó unas veces con impuesto y otras sin él.
+            "precioAnterior": None if imp else _positivo(pv_ant),
+            "mayoreo": _positivo(may), "minimo": _positivo(minimo, 3),
+            "impuesto": ", ".join(impuestos.get(x, f"impuesto {x}") for x in imp)})
+    return res

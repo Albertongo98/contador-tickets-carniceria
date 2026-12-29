@@ -63,7 +63,7 @@ Ver `config.ejemplo.json`. El de la caja tiene la API key de Firebase y **no se 
 
 ## Productos en PalmApp (2.7)
 
-Al abrir y cada 10 min publica en PalmApp el catálogo de eleventa (precio, existencia y, solo para la dueña, costo):
+Al abrir y cada 10 min publica en PalmApp el catálogo de eleventa (precio, existencia y, solo para la gerente y la dueña, costo y ganancia):
 `catalogo.py`, chip **Productos** del Tablero. eleventa sigue siendo solo lectura. Prueba: `python catalogo.py`.
 
 ## Saldo de recargas (2.4; lectura con cookies desde 2.6)
