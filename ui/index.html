@@ -129,10 +129,11 @@
   tr.COBRADO { background: #FBF1D0; } tr.ANULADO { background: var(--anulado); color: var(--gris); }
   tr.EN_CAMINO { background: #F3E7D6; }
   @media (max-width: 820px) { td.detalle, th.detalle { display: none; } }
-  .pie { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 16px; }
+  .ajustes { display: grid; gap: 16px; } .modal .interruptor { display: flex; margin: 0; }
+  .interruptor small { display: block; font-weight: 400; font-size: 14px; }
   .interruptor { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; color: var(--gris); cursor: pointer; }
   .interruptor input { display: none; }
-  .interruptor span { width: 42px; height: 24px; border-radius: 999px; background: var(--borde); position: relative; transition: background .2s; }
+  .interruptor span { flex: none; width: 42px; height: 24px; border-radius: 999px; background: var(--borde); position: relative; transition: background .2s; }
   .interruptor span::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
                              background: #fff; transition: left .2s; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
   .interruptor input:checked + span { background: var(--verde); }
@@ -211,6 +212,7 @@
 
     <section id="vista-tablero" class="oculto">
       <div class="fuentes" id="fuentes"></div>
+      <button class="oculto" id="btn-conectar" onclick="abrirConectar()" style="margin-bottom:14px">🔗 Conectar con PalmApp</button>
       <div class="alarma oculto" id="reinicio"><div class="info"><div class="t1">eleventa no pudo abrir: esta computadora se reinicia en 1 minuto</div>
         <div class="t2">Casi siempre se arregla así. Si ya estás usando la computadora, cancélalo.</div></div>
         <button onclick="noReiniciar()">No reiniciar</button></div>
@@ -230,23 +232,6 @@
         <thead><tr><th>Folio</th><th>Impreso</th><th>Total</th><th>Estado</th><th class="detalle">Detalle</th></tr></thead>
         <tbody id="filas"></tbody>
       </table></div>
-      <div class="pie">
-        <button class="suave" onclick="salir()" title="Deja de vigilar los tickets">Cerrar programa</button>
-        <label class="interruptor" title="El widget queda encima de eleventa para escanear sin minimizarla">
-          <input type="checkbox" id="chk-visible" onchange="cambiarVisible(this.checked)"><span></span>Widget siempre visible
-        </label>
-        <label class="interruptor oculto" id="lbl-autoinicio" style="margin-right:auto">
-          <input type="checkbox" id="chk-autoinicio" onchange="cambiarAutoinicio(this.checked)"><span></span>Abrir al iniciar Windows
-        </label>
-        <label class="interruptor" title="Espera a que la base de datos esté lista y abre eleventa sin pedir permiso cada vez">
-          <input type="checkbox" id="chk-eleventa" onchange="cambiarEleventa(this.checked)"><span></span>Abrir eleventa al encender
-        </label>
-        <label class="interruptor" title="Al cerrar los turnos: espera el respaldo de eleventa, manda las ventas y apaga con 5 minutos de aviso">
-          <input type="checkbox" id="chk-apagar" onchange="cambiarApagar(this.checked)"><span></span>Apagar al terminar el respaldo
-        </label>
-        <button class="suave oculto" id="btn-conectar" onclick="abrirConectar()">🔗 Conectar con PalmApp</button>
-        <button onclick="imprimir()">🖨 Imprimir reporte del día</button>
-      </div>
     </section>
 
     <section id="vista-mensajes" class="oculto">
@@ -259,6 +244,20 @@
     </section>
 
     <section id="vista-config" class="oculto">
+      <div class="modal hoja">
+        <h4>Esta computadora</h4>
+        <div class="ajustes">
+          <label class="interruptor"><input type="checkbox" id="chk-visible" onchange="cambiarVisible(this.checked)"><span></span>
+            <div>Widget siempre visible<small>Queda encima de eleventa para escanear sin minimizarla.</small></div></label>
+          <label class="interruptor oculto" id="lbl-autoinicio"><input type="checkbox" id="chk-autoinicio" onchange="cambiarAutoinicio(this.checked)"><span></span>
+            <div>Abrir al iniciar Windows</div></label>
+          <label class="interruptor"><input type="checkbox" id="chk-eleventa" onchange="cambiarEleventa(this.checked)"><span></span>
+            <div>Abrir eleventa al encender<small>Espera a que la base de datos esté lista y la abre sin pedir permiso cada vez.</small></div></label>
+          <label class="interruptor"><input type="checkbox" id="chk-apagar" onchange="cambiarApagar(this.checked)"><span></span>
+            <div>Apagar al terminar el respaldo<small>Con los turnos cerrados: espera el respaldo de eleventa, manda las ventas y apaga con 5 minutos de aviso.</small></div></label>
+        </div>
+        <div class="acciones"><button class="suave" onclick="salir()" title="Deja de vigilar los tickets">Cerrar programa</button></div>
+      </div>
       <div class="modal hoja">
         <h4>Recuadro flotante</h4>
         <p style="margin:0 0 12px;color:var(--gris)">El que queda encima de eleventa. La ventana grande recuerda sola el tamaño en que la dejas.</p>
@@ -590,7 +589,6 @@ async function cambiarAutoinicio(activo) { const r = await api().autoinicio(acti
 function salir() {
   if (confirm('¿Cerrar el Contador de Tickets?\nMientras esté cerrado no se detectan tickets faltantes.')) api().salir();
 }
-async function imprimir() { const r = await api().imprimir(); aviso(r.mensaje); }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrarModal(); });
 
 window.addEventListener('pywebviewready', () => { refrescar(); setInterval(refrescar, 1500); });

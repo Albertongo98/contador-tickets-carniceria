@@ -21,9 +21,9 @@ y una **notificación urgente a la dueña** en PalmApp.
   Configuración (chico por omisión). Con un **mensaje** de PalmApp sin leer se pone rojo y suena (cada minuto, 5 veces).
 - **Ventana completa** (⤢ en el widget):
   - *Escáner*: barra de escaneo, **pendientes por escanear** y **en qué ticket vamos**.
-  - *Tablero*: por revisar en cámaras, lista del día, estado de las fuentes, imprimir reporte, abrir con Windows.
+  - *Tablero*: por revisar en cámaras, lista del día, estado de las fuentes.
   - *Mensajes*: escribir a cada usuario de PalmApp o a todos, como «Caja» y con el nombre de quien está en turno (sin PIN).
-  Recuerda el tamaño y el lugar en que la dejan (`ventana.json`). Cerrarla regresa al widget; "Cerrar programa" (con confirmación) lo cierra de verdad.
+  Recuerda el tamaño y el lugar en que la dejan (`ventana.json`). Cerrarla regresa al widget; "Cerrar programa" (en Configuración, con confirmación) lo cierra de verdad.
 
 ## Estados de un ticket
 | Estado | Significa | ¿Alarma? |
@@ -42,7 +42,7 @@ sale FALTANTE y **no** se avisa a la dueña (serían avisos falsos).
 ## Instalar en la caja (portable, sin instalador)
 1. Copiar la carpeta `SistemaTickets` (o descomprimir `ContadorTickets_2.0_portable.zip`) a, por ejemplo,
    `C:\ContadorTickets`, y abrir `SistemaTickets.exe`. La primera vez se registra para **abrir con Windows** (se puede
-   apagar en el Tablero). Solo abre una vez aunque lo abran dos veces.
+   apagar en Configuración). Solo abre una vez aunque lo abran dos veces.
 2. Tablero → **🔗 Conectar con PalmApp** → nombre y PIN de administración o de la dueña (una sola vez).
 3. Listo. Los datos de la caja viven en `%APPDATA%\ContadorTickets\` (`config.json`, `contador.db`, sesión de PalmApp):
    mover o reemplazar el programa no los borra.
@@ -70,7 +70,7 @@ Al abrir y cada 10 min publica en PalmApp el catálogo de eleventa (precio, exis
 `catalogo.py`, chip **Productos** del Tablero. eleventa sigue siendo solo lectura. Prueba: `python catalogo.py`.
 
 ### Apagar la PC al terminar el día (2.10)
-`apagado.py`, interruptor en el Tablero. Con todos los turnos cerrados, las ventas enviadas y el respaldo de eleventa completo, apaga con
+`apagado.py`, interruptor en Configuración. Con todos los turnos cerrados, las ventas enviadas y el respaldo de eleventa completo, apaga con
 5 minutos de aviso y botón para cancelar. Prueba (nunca apaga de verdad): `python test_apagado.py`.
 
 ## Ventas por departamento en PalmApp (2.8)

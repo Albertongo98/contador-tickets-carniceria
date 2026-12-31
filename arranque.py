@@ -1,4 +1,4 @@
-"""Abrir eleventa al encender la PC (opcional: interruptor del Tablero). Prueba: python arranque.py
+"""Abrir eleventa al encender la PC (opcional: interruptor en Configuración). Prueba: python arranque.py
 
 «No se encuentra la caja principal» sale cuando eleventa abre antes que su base de datos: aquí primero se espera a que la
 base responda. Si no responde o eleventa no abre, se reinicia la PC UNA vez, con aviso para cancelar; si vuelve a fallar ya

@@ -34,7 +34,7 @@ import reporte
 import verificar as V
 from registro import Registro
 
-VERSION, VERSION_CODE = "2.11", 31  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
+VERSION, VERSION_CODE = "2.12", 32  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
 CADA = 60  # segundos entre revisiones automáticas
 CADA_VERSION = 6 * 3600  # buscar actualizaciones al abrir y cada 6 h
 CONTROL = re.compile(r"^(\d{6})\D(\d{1,5})$")  # HHmmss-folio (el lector puede mandar ' en vez de -)
@@ -87,7 +87,7 @@ def poner_autoinicio(activo):
 
 
 def _primer_arranque():
-    """Instalado (.exe): la primera vez se registra para abrir con Windows. Después manda el interruptor del Tablero."""
+    """Instalado (.exe): la primera vez se registra para abrir con Windows. Después manda el interruptor de Configuración."""
     if not getattr(sys, "frozen", False):
         return  # en desarrollo no se registra el python de pruebas
     if autoinicio_activo():
@@ -452,7 +452,7 @@ class Contador:
             time.sleep(3)
 
     def abrir_eleventa(self, activo):
-        """Interruptor del Tablero. Al activarlo Windows pide permiso de administrador una sola vez."""
+        """Interruptor de Configuración. Al activarlo Windows pide permiso de administrador una sola vez."""
         if activo and not os.path.isfile(E.PROGRAMA):
             return {"ok": False, "mensaje": "En esta computadora no está instalado eleventa."}
         if activo and not E.crear_tarea():
@@ -783,30 +783,6 @@ class Contador:
             return {"ok": True, "mensaje": "Guardado. Conexión con eleventa ✓"}
         except Exception as e:
             return {"ok": False, "mensaje": f"Guardado, pero no conecta con eleventa: {e}"}
-
-    def imprimir(self):
-        """Reporte del día para la impresora térmica de 57 mm (32 columnas), con la impresora predeterminada."""
-        f, ancho, c = self._filas, 32, self.estado()["conteo"]
-        ln = ["=" * ancho, "CONTROL DE TICKETS CARNICERIA", V.ahora_juarez().strftime("%d/%m/%Y %H:%M"), "=" * ancho,
-              f"Escaneados:            {c[V.OK]}", f"Cobrados sin control:  {c[V.COBRADO_SIN_CONTROL]}",
-              f"Anulados en tablet:    {c[V.ANULADO_TABLET]}", f"En camino:             {c[V.EN_CAMINO]}", "",
-              f"POR REVISAR: {c[V.FALTANTE] + c[V.SIN_COBRO]}   REVISADOS: {c[V.REVISADO]}", "-" * ancho]
-        for x in f:
-            if x["estado"] in V.ALARMAS + (V.REVISADO,):
-                total = f" ${x['total']:.2f}" if x["total"] is not None else ""
-                ln += [f"Folio {x['folio']:03d}{total} {x['estado']}", f"Impreso {x['hora']}"]
-                ln += [f"Camaras {x['camaras']}"] if x["camaras"] else []
-                ln += [x["detalle"][i:i + ancho] for i in range(0, len(x["detalle"]), ancho)] + [""]
-        ln += ["=" * ancho, ""]
-        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tmp:
-            tmp.write("\n".join(ln))
-        try:
-            subprocess.run(["notepad.exe", "/p", tmp.name], check=True, timeout=15)
-            return {"ok": True, "mensaje": "Reporte enviado a la impresora"}
-        except Exception as e:
-            return {"ok": False, "mensaje": f"No se pudo imprimir: {e}"}
-        finally:
-            os.remove(tmp.name)
 
     # --- Ventanas -----------------------------------------------------------------------------------------------
     def opacidad(self, opaco):
