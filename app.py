@@ -30,13 +30,15 @@ import cambios as C
 import catalogo as K
 import mensajes as M
 import quietos as Q
+import surtido as S
+import recibido
 import recargas as R
 import reporte
 import totalizador as T
 import verificar as V
 from registro import Registro
 
-VERSION, VERSION_CODE = "2.14", 34  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
+VERSION, VERSION_CODE = "2.15", 35  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
 CADA = 60  # segundos entre revisiones automáticas
 CADA_VERSION = 6 * 3600  # buscar actualizaciones al abrir y cada 6 h
 CONTROL = re.compile(r"^(\d{6})\D(\d{1,5})$")  # HHmmss-folio (el lector puede mandar ' en vez de -)
@@ -149,6 +151,8 @@ class Contador:
         self._despertar_catalogo = threading.Event()
         self._costos_avisados = None
         self._quietos = (None, {}, None)  # día, {id: quieto}, códigos libres
+        self._recibido, self._dichos, self._avisados = {}, {}, set()  # altas de mercancía por día; quién trae qué, según PalmApp; avisos ya mandados
+        self._surtido = (None, {})  # día, {id: cuánto se vende, entradas y si conviene contarlo}
         threading.Thread(target=self._vigilar_catalogo, daemon=True).start()
         self._cambios = {"texto": "", "mal": False}  # chip del Tablero
         threading.Thread(target=self._vigilar_cambios, daemon=True).start()
@@ -415,11 +419,18 @@ class Contador:
                     error = f" · Sin movimiento ✗ {str(e)[:60]}"
             try:
                 propios = self._palmapp.leer("deptosProductos/lista") or {}
+                self._dichos = {k: propios.get(k, {}) for k in ("proveedores", "proveedorDepto")}
+                propios = {k: propios.get(k, {}) for k in ("productos", "servicios")}
                 if propios != self._propios:  # cambió alguno: se vuelve a mandar la semana con el departamento bueno
                     self._propios = propios
                     ventas.clear(); self._vendido.clear()
             except Exception as e:  # sin esto se sigue con los que ya había
                 error += f" · Departamentos ✗ {str(e)[:60]}"
+            if self._surtido[0] != hoy:
+                try:
+                    self._surtido = (hoy, S.calcular(con, productos, hoy))
+                except Exception as e:
+                    error += f" · Surtido ✗ {str(e)[:60]}"
             archivo = os.path.join(V.carpeta(), "departamentos.json")
             deptos = {}
             if os.path.exists(archivo):
@@ -435,6 +446,7 @@ class Contador:
                 error += f" · Vendido ✗ {str(e)[:60]}"
             for p in productos:
                 p["quieto"], p["depto"], p["semana"] = self._quietos[1].get(p["id"]), deptos.get(p["codigo"]), None
+                p.update(self._surtido[1].get(p["id"]) or {"porDia": None, "contar": None})
             vendidos = {x["codigo"] for items in self._vendido.values() for x in items}
             faltan = [p for p in K.sin_costo_real(productos, servicios) if p["codigo"] in vendidos]
             for p in faltan + [p for p in productos if p["codigo"] in vendidos and not p["depto"]]:
@@ -447,6 +459,7 @@ class Contador:
             for nombre, enviar in (  # aparte cada uno: si uno falla, lo demás ya quedó al día
                     ("Ventas", lambda: reporte.publicar(con, ventas, guardar, ahora, ms, archivo, self._propios.get("productos"))),
                     ("Costos", lambda: self._avisar_costos(faltan, hoy)),
+                    ("Recibido", lambda: self._publicar_recibido(con, productos, deptos, guardar, ahora, ms)),
                     ("Resumen", lambda: reporte.publicar_meses(con, meses, guardar, ahora, ms)),
                     ("Inventario", lambda: self._avisar_inventario(productos, ms))):
                 try:
@@ -636,6 +649,23 @@ class Contador:
         self._no_apagar = (datetime.now() - timedelta(hours=A.HASTA)).date()
         self._apagado = {"texto": "Apagado: hoy no (cancelado)", "a_las": None}
         return {"ok": True, "mensaje": "Cancelado: hoy no se apaga sola"}
+
+    def _publicar_recibido(self, con, productos, deptos, guardar, ahora, ms):
+        """Lo dado de alta con F4 y, a la gerente, qué entró, qué se pagó sin capturar y, los lunes, que toca verificar un departamento."""
+        items = recibido.publicar(con, self._recibido, guardar, ahora.date(), ms)
+        hay = {p["codigo"]: (p["existencia"], (p["contar"] or {}).get("por", "VENDIDO") == "VENDIDO" and p["inventario"] is None)
+               for p in productos if p["existencia"] is not None}
+        pagos = self._palmapp.consultar("entries", [("fecha", "EQUAL", str(ahora.date()))])
+        nuevos = [a for a in recibido.avisos(items, pagos, hay, deptos, self._dichos, self._palmapp.consultar("suppliers", []), ahora) if a[0] not in self._avisados]
+        lunes = f"conteo_{ahora.date()}"
+        if ahora.weekday() == 0 and lunes not in self._avisados:
+            nuevos.append((lunes, "Inventario: toca verificar un departamento", "Está en Tienda → Contar inventario → Por departamento. La app dice cuál sigue."))
+        if not nuevos:
+            return
+        para = [p["id"] for p in self._palmapp.consultar("personal", [("rol", "EQUAL", "GERENTE")]) if p.get("activo") is not False]
+        for id_, titulo, mensaje in nuevos if para else []:
+            self._palmapp.avisar_duena(id_, titulo, mensaje, "package", para)
+            self._avisados.add(id_)
 
     def _avisar_costos(self, faltan, hoy):
         """Una vez al día, mientras falten: la gerente pone el costo real de lo que se vendió esta semana sin costo o perdiendo."""
