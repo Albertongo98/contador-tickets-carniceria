@@ -67,7 +67,11 @@ Ver `config.ejemplo.json`. El de la caja tiene la API key de Firebase y **no se 
 ## Productos en PalmApp (2.7)
 
 Al abrir y cada 10 min publica en PalmApp el catálogo de eleventa (precio, existencia y, solo para la gerente y la dueña, costo y ganancia):
-`catalogo.py`, chip **Productos** del Tablero. eleventa sigue siendo solo lectura. Prueba: `python catalogo.py`.
+`catalogo.py`, chip **Productos** del Tablero. Leer el catálogo no escribe nada. Prueba: `python catalogo.py`.
+
+### Cambiar productos desde PalmApp (2.13)
+`cambios.py`: precio, costo y existencia pedidos en PalmApp. **Es lo único que escribe en eleventa**, un producto por transacción y solo con la
+versión de eleventa estudiada. Apagado de fábrica: se prende en Configuración, solo en la Caja Principal. Prueba (contra una copia): `python test_cambios.py`.
 
 ### Apagar la PC al terminar el día (2.10)
 `apagado.py`, interruptor en Configuración. Con todos los turnos cerrados, las ventas enviadas y el respaldo de eleventa completo, apaga con

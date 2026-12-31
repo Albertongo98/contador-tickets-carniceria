@@ -26,6 +26,7 @@ import webview
 
 import apagado as A
 import arranque as E
+import cambios as C
 import catalogo as K
 import mensajes as M
 import quietos as Q
@@ -35,7 +36,7 @@ import totalizador as T
 import verificar as V
 from registro import Registro
 
-VERSION, VERSION_CODE = "2.12", 32  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
+VERSION, VERSION_CODE = "2.13", 33  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
 CADA = 60  # segundos entre revisiones automáticas
 CADA_VERSION = 6 * 3600  # buscar actualizaciones al abrir y cada 6 h
 CONTROL = re.compile(r"^(\d{6})\D(\d{1,5})$")  # HHmmss-folio (el lector puede mandar ' en vez de -)
@@ -147,6 +148,8 @@ class Contador:
         self._despertar_catalogo = threading.Event()
         self._quietos = (None, {}, None)  # día, {id: quieto}, códigos libres
         threading.Thread(target=self._vigilar_catalogo, daemon=True).start()
+        self._cambios = {"texto": "", "mal": False}  # chip del Tablero
+        threading.Thread(target=self._vigilar_cambios, daemon=True).start()
         self._apagado = {"texto": "", "a_las": None}  # a_las: hora programada, mientras se puede cancelar
         self._no_apagar = None  # día de venta en que alguien tocó «No apagar hoy»
         threading.Thread(target=self._vigilar_apagado, daemon=True).start()
@@ -427,6 +430,35 @@ class Contador:
         finally:
             con.close()
 
+    # --- Cambios de productos pedidos en PalmApp (cambios.py) -------------------------------------------------------
+    def _vigilar_cambios(self):
+        while not self._saliendo:
+            if not self._cfg.get("cambiar_productos"):
+                self._cambios = {"texto": "", "mal": False}
+            elif self._palmapp and self._palmapp.conectado:
+                try:
+                    si, no = C.vuelta(self._palmapp, lambda: V.conectar_eleventa(self._cfg), datetime.now)
+                    if si or no:
+                        self._cambios = {"texto": f"Cambios: {si} hechos" + (f", {no} no se pudieron" if no else "") + f" · {datetime.now():%H:%M}", "mal": bool(no)}
+                        self._despertar_catalogo.set()  # PalmApp ve el precio nuevo de una vez
+                    elif self._cambios["mal"] or not self._cambios["texto"]:
+                        self._cambios = {"texto": "Cambios desde PalmApp: al día", "mal": False}
+                except Exception as e:  # nunca tumbar el Contador: lo pendiente se reintenta
+                    self._cambios = {"texto": f"Cambios ✗ {str(e)[:60]}", "mal": True}
+            time.sleep(C.CADA)
+
+    def cambiar_productos(self, activo):
+        """Interruptor de Configuración. Solo en la Caja Principal: con dos computadoras prendidas se aplicaría dos veces."""
+        if activo and not A.respaldos(A.carpetas(self._cfg.get("respaldos"))):
+            return {"ok": False, "mensaje": "En esta computadora no hay respaldos de eleventa. Actívalo solo en la Caja Principal."}
+        cfg = {**self._cfg, "cambiar_productos": bool(activo)}
+        try:
+            V.guardar_config(cfg)
+        except OSError as e:
+            return {"ok": False, "mensaje": f"No se pudo guardar: {e}"}
+        self._cfg = cfg
+        return {"ok": True, "mensaje": "Lo que pidan en PalmApp se cambia en eleventa" if activo else "PalmApp ya no cambia productos en eleventa"}
+
     # --- Abrir eleventa al prender la PC (arranque.py) --------------------------------------------------------------
     def _abrir_eleventa(self):
         try:
@@ -694,7 +726,7 @@ class Contador:
             "version": VERSION, "nueva": self._nueva and {k: self._nueva.get(k) for k in ("versionName", "notas")},
             "totalizador": {**self._totalizador, "instalada": (T.instalada() or {}).get("versionName")},
             "actualizando": self._actualizando, "recargas": self._recargas,
-            "catalogo": self._catalogo, "apagado": self._apagado, "arranque": self._arranque, "abrir_eleventa": bool(self._cfg.get("abrir_eleventa")), "apagar_pc": bool(self._cfg.get("apagar_pc")), "tam_widget": self._tam_widget(),
+            "catalogo": self._catalogo, "cambios": self._cambios, "cambiar_productos": bool(self._cfg.get("cambiar_productos")), "apagado": self._apagado, "arranque": self._arranque, "abrir_eleventa": bool(self._cfg.get("abrir_eleventa")), "apagar_pc": bool(self._cfg.get("apagar_pc")), "tam_widget": self._tam_widget(),
             "mensajes": self._mensajes.resumen() if self._mensajes else {"n": 0},
         }
 

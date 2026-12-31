@@ -21,7 +21,8 @@ def conectar(dsn, fb_lib=None, usuario="SYSDBA", clave="masterkey"):
     if fb_lib:
         os.environ.setdefault("FIREBIRD", os.path.dirname(fb_lib))
     con = fdb.connect(dsn=dsn, user=usuario, password=clave, charset="WIN1252", fb_library_name=fb_lib)
-    con.default_tpb = fdb.ISOLATION_LEVEL_READ_COMMITED_RO
+    # En la transacción, no en la conexión: `con.default_tpb` solo vale para las nuevas y dejaba esta con permiso de escribir.
+    con.main_transaction.default_tpb = fdb.ISOLATION_LEVEL_READ_COMMITED_RO
     return con
 
 

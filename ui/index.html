@@ -255,6 +255,8 @@
             <div>Abrir eleventa al encender<small>Espera a que la base de datos esté lista y la abre sin pedir permiso cada vez.</small></div></label>
           <label class="interruptor"><input type="checkbox" id="chk-apagar" onchange="cambiarApagar(this.checked)"><span></span>
             <div>Apagar al terminar el respaldo<small>Con los turnos cerrados: espera el respaldo de eleventa, manda las ventas y apaga con 5 minutos de aviso.</small></div></label>
+          <label class="interruptor"><input type="checkbox" id="chk-cambios" onchange="cambiarProductos(this.checked)"><span></span>
+            <div>Cambiar productos desde PalmApp<small>Precio, costo y existencia que pidan Ana Luisa, Elisa o Beto. Solo en la Caja Principal.</small></div></label>
         </div>
         <div class="acciones"><button class="suave" onclick="salir()" title="Deja de vigilar los tickets">Cerrar programa</button></div>
       </div>
@@ -505,6 +507,7 @@ async function refrescar() {
                                     : `<span class="chip mal">eleventa ✗ ${esc(f.eleventa || 'sin configurar')}</span>`);
   if (s.recargas && s.recargas.texto) chips.push(`<span title="≈ calculado: última lectura menos lo vendido en eleventa. Después de depositar, toca aquí y entra al portal" class="chip${s.recargas.mal ? ' mal' : ''}" style="cursor:pointer" ` +
     `title="Saldo de la bolsa de recargas; toca para abrir el portal (entrar o ver)" onclick="api().entrar_recargas()">${esc(s.recargas.texto)}</span>`);
+  if (s.cambios && s.cambios.texto) chips.push(`<span class="chip${s.cambios.mal ? ' mal' : ''}" title="Precios, costos y existencias pedidos en PalmApp">${esc(s.cambios.texto)}</span>`);
   if (s.catalogo) chips.push(`<span class="chip${s.catalogo.mal ? ' mal' : ''}" title="Precios y existencias de eleventa que ve PalmApp (cada 10 min)">${esc(s.catalogo.texto)}</span>`);
   if (s.arranque && s.arranque.texto) chips.push(`<span class="chip${s.arranque.texto.startsWith('eleventa') ? ' mal' : ''}">${esc(s.arranque.texto)}</span>`);
   if (s.apagado && s.apagado.texto) chips.push(`<span class="chip${s.apagado.texto.includes('✗') ? ' mal' : ''}">${esc(s.apagado.texto)}</span>`);
@@ -531,6 +534,7 @@ async function refrescar() {
   if (s.autoinicio != null && document.activeElement !== $('chk-autoinicio')) $('chk-autoinicio').checked = s.autoinicio;
   if (document.activeElement !== $('chk-visible')) $('chk-visible').checked = s.siempre_visible;
   if (document.activeElement !== $('chk-apagar')) $('chk-apagar').checked = s.apagar_pc;
+  if (document.activeElement !== $('chk-cambios')) $('chk-cambios').checked = s.cambiar_productos;
   if (document.activeElement !== $('chk-eleventa')) $('chk-eleventa').checked = s.abrir_eleventa;
   $('reinicio').classList.toggle('oculto', !(s.arranque && s.arranque.reinicia));
   $('apagado').classList.toggle('oculto', !(s.apagado && s.apagado.a_las));
@@ -592,6 +596,7 @@ async function conectar() {
 async function sincronizarTablet() { await api().sincronizar(); aviso('Sincronizando con la tablet…'); setTimeout(refrescar, 4000); }
 async function cambiarVisible(activo) { const r = await api().siempre_visible(activo); aviso(r.mensaje); refrescar(); }
 async function cambiarApagar(activo) { const r = await api().apagar_pc(activo); aviso(r.mensaje); $('chk-apagar').blur(); refrescar(); }
+async function cambiarProductos(activo) { const r = await api().cambiar_productos(activo); aviso(r.mensaje); $('chk-cambios').blur(); refrescar(); }
 async function cambiarEleventa(activo) { const r = await api().abrir_eleventa(activo); aviso(r.mensaje); $('chk-eleventa').blur(); refrescar(); }
 async function noReiniciar() { const r = await api().no_reiniciar(); aviso(r.mensaje); refrescar(); }
 async function noApagar() { const r = await api().no_apagar(); aviso(r.mensaje); refrescar(); }
