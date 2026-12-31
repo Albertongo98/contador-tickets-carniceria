@@ -81,6 +81,12 @@ def productos(con):
     cur = con.cursor()
     cur.execute("SELECT ID, TRIM(NOMBRE), PORCENTAJE FROM IMPUESTOS")
     impuestos = {str(i): f"{nombre} {pct:g}%" for i, nombre, pct in cur}
+    # De qué se compone cada combo o paquete. eleventa NO recalcula el costo del combo cuando sube un ingrediente.
+    cur.execute("SELECT c.PRODUCTO_PADRE_ID, TRIM(h.CODIGO), c.CANTIDAD FROM PRODUCTO_COMPONENTES c "
+                "JOIN PRODUCTOS h ON h.ID = c.PRODUCTO_HIJO_ID ORDER BY 1, 2")
+    partes = {}
+    for padre, cod, cantidad in cur:
+        partes.setdefault(padre, []).append({"codigo": cod, "cantidad": round(cantidad or 0, 3)})
     cur.execute(PRODUCTOS)
     res = []
     for i, cod, nom, pf, pv, co, co_ant, pv_ant, may, minimo, imp, tv, inv, ex in cur:
@@ -94,7 +100,8 @@ def productos(con):
             # Con impuesto no se manda: eleventa lo guardó unas veces con impuesto y otras sin él.
             "precioAnterior": None if imp else _positivo(pv_ant),
             "mayoreo": _positivo(may), "minimo": _positivo(minimo, 3),
-            "impuesto": ", ".join(impuestos.get(x, f"impuesto {x}") for x in imp)})
+            "impuesto": ", ".join(impuestos.get(x, f"impuesto {x}") for x in imp),
+            "componentes": partes.get(i)})
     return res
 
 
@@ -139,6 +146,42 @@ SELECT ID, INICIO_EN, TERMINO_EN, NUMERO_VENTAS, VENTAS_EFECTIVO, VENTAS_TARJETA
 FROM TURNOS WHERE ID > (SELECT MAX(ID) FROM TURNOS) - ? ORDER BY ID"""
 
 
+CAJA_TURNOS = """
+SELECT t.ID, c.NOMBRE, u.NOMBRE_COMPLETO, t.DINERO_INICIAL, t.VENTAS_EFECTIVO, t.VENTAS_TARJETA, t.ABONOS_EFECTIVO,
+       t.ACUMULADO_ENTRADAS, t.ACUMULADO_SALIDAS, t.DEVOLUCIONES_VENTAS_EFECTIVO, t.DEVOLUCIONES_ABONOS_EFECTIVO,
+       t.INICIO_EN, t.TERMINO_EN
+FROM TURNOS t LEFT JOIN CAJAS c ON c.ID = t.ID_CAJA LEFT JOIN USUARIOS u ON u.ID = t.ID_CAJERO
+WHERE t.ID >= ? ORDER BY t.ID"""
+CAJA_MOVS = """
+SELECT ID_TURNO, CUANDO_FUE, TIPO, TRIM(DESCRIPCION), MONTO FROM CORTE_MOVIMIENTOS
+WHERE ID > (SELECT MAX(ID) FROM CORTE_MOVIMIENTOS) - ? AND BORRADO_EL IS NULL ORDER BY ID"""
+
+
+def cortes(con, desde_id, ultimos=1000):
+    """{ID del turno: su «Dinero en caja» como en la pantalla Corte de eleventa, con cada entrada y salida}. Al cerrar, eleventa
+    anota lo que faltó o sobró como un movimiento más: aquí va en `diferencia` y no entre los movimientos, y `esperado` es sin él."""
+    cur = con.cursor()
+    cur.execute(CAJA_MOVS, (ultimos,))
+    movs = {}
+    for turno, cuando, tipo, texto, monto in cur:
+        movs.setdefault(turno, []).append((f"{cuando:%H:%M}", tipo, texto or "", round(float(monto or 0), 2)))
+    cur.execute(CAJA_TURNOS, (desde_id,))
+    res = {}
+    for id_, caja, cajero, *m, ini, fin in cur:
+        fondo, efectivo, tarjeta, abonos, entradas, salidas, dev, dev_ab = (round(float(x or 0), 2) for x in m)
+        suyos = movs.get(id_, [])
+        cierre = [x for x in suyos if re.match(r"Efectivo (faltante|sobrante) al cerrar", x[2])]
+        dif = round(sum(-x[3] if x[1] == "Salida" else x[3] for x in cierre), 2) + 0.0
+        if not (fondo or efectivo or tarjeta or suyos):
+            continue  # turno que se abrió y cerró vacío
+        contado = round(fondo + efectivo + abonos + entradas - salidas - dev - dev_ab, 2)
+        res[id_] = {"caja": (caja or "").strip(), "cajero": (cajero or "").strip(), "abrio": f"{ini:%H:%M}", "cerro": f"{fin:%H:%M}" if fin else "",
+                    "fondo": fondo, "efectivo": efectivo, "tarjeta": tarjeta, "abonos": abonos, "devoluciones": round(dev + dev_ab, 2),
+                    "esperado": round(contado - dif, 2), "diferencia": dif,
+                    "movimientos": [dict(zip(("hora", "tipo", "texto", "monto"), x)) for x in suyos if x not in cierre]}
+    return res
+
+
 def turnos(con, desde, ultimos=100):
     """{día en que abrió: [turno]} a partir de `desde` (datetime). Solo mira los `ultimos` turnos (2 o 3 por día)."""
     cur = con.cursor()
@@ -148,7 +191,7 @@ def turnos(con, desde, ultimos=100):
         if ini and ini >= desde:
             montos = [round(float(m or 0), 2) for m in montos]
             dias.setdefault(ini.date(), []).append(
-                {"id": id_, "cerrado": fin is not None, "tickets": n or 0,
+                {"id": id_, "cerrado": fin is not None, "fin": fin and fin.isoformat(), "tickets": n or 0,
                  **dict(zip(("efectivo", "tarjeta", "credito", "otros", "devoluciones"), montos))})
     return dias
 
@@ -174,12 +217,14 @@ def ventas_por_dia(con, dias, deptos):
             s = sumas[dia_de[turno]]
             s[nombre] = s.get(nombre, 0) + float(importe or 0)
     res = []
+    cajas = cortes(con, min(dia_de))
     for dia, ts in sorted(dias.items()):
         d = {k: round(sum(t[k] for t in ts), 2) for k in ("efectivo", "tarjeta", "credito", "otros", "devoluciones")}
         total = round(d["efectivo"] + d["tarjeta"] + d["credito"] + d["otros"] - d["devoluciones"], 2)
         res.append({"fecha": str(dia), "cerrado": all(t["cerrado"] for t in ts), "total": total,
                     "tickets": sum(t["tickets"] for t in ts), **d,
                     "diferencia": round(sum(sumas[dia].values()) - total, 2) + 0.0,
+                    "turnos": [cajas[t["id"]] for t in ts if t["id"] in cajas],
                     "departamentos": [{"nombre": n, "total": round(v, 2)} for n, v in
                                       sorted(sumas[dia].items(), key=lambda x: -x[1]) if round(v, 2)]})
     return res

@@ -20,9 +20,11 @@ import time
 import winreg
 import winsound
 from ctypes import wintypes
+from datetime import datetime, timedelta
 
 import webview
 
+import apagado as A
 import catalogo as K
 import mensajes as M
 import recargas as R
@@ -135,7 +137,12 @@ class Contador:
         self._personas = []
         threading.Thread(target=self._vigilar_mensajes, daemon=True).start()
         self._catalogo = {"texto": "Productos: consultando…", "mal": False}  # chip del Tablero
+        self._ventas = {}  # días de venta ya enviados a PalmApp
+        self._despertar_catalogo = threading.Event()
         threading.Thread(target=self._vigilar_catalogo, daemon=True).start()
+        self._apagado = {"texto": "", "a_las": None}  # a_las: hora programada, mientras se puede cancelar
+        self._no_apagar = None  # día de venta en que alguien tocó «No apagar hoy»
+        threading.Thread(target=self._vigilar_apagado, daemon=True).start()
 
     # --- Actualizaciones (Storage + config/versiones de PalmApp) -----------------------------------------------
     def _vigilar_version(self):
@@ -322,15 +329,15 @@ class Contador:
 
     # --- Catálogo de eleventa para PalmApp (catalogo.py) -----------------------------------------------------------
     def _vigilar_catalogo(self):
-        ventas = {}   # días de venta ya enviados
         meses = {}    # resumen de ventas por mes ya enviado
         subidos = {}  # lo ya publicado; al reiniciar se sube todo otra vez (~50 documentos)
         while not self._saliendo:
             try:
-                self._publicar_catalogo(subidos, ventas, meses)
+                self._publicar_catalogo(subidos, self._ventas, meses)
             except Exception as e:  # nunca tumbar el Contador: se reintenta en la siguiente vuelta
                 self._catalogo = {"texto": f"Productos ✗ {str(e)[:60]}", "mal": True}
-            time.sleep(K.CADA)
+            self._despertar_catalogo.wait(K.CADA)
+            self._despertar_catalogo.clear()
 
     def _publicar_catalogo(self, subidos, ventas, meses):
         if not (self._palmapp and self._palmapp.conectado and self._cfg.get("eleventa")):
@@ -352,6 +359,83 @@ class Contador:
                     self._catalogo = {"texto": self._catalogo["texto"] + f" · {nombre} ✗ {str(e)[:60]}", "mal": True}
         finally:
             con.close()
+
+    # --- Apagar la PC al terminar el día (apagado.py) --------------------------------------------------------------
+    def _vigilar_apagado(self):
+        avisado = None
+        while not self._saliendo:
+            try:
+                avisado = self._revisar_apagado(avisado)
+            except Exception as e:  # sin poder comprobar no se apaga
+                if self._apagado["a_las"]:
+                    A.cancelar()
+                self._apagado = {"texto": f"Apagado ✗ {str(e)[:60]}", "a_las": None}
+            time.sleep(30)
+
+    def _revisar_apagado(self, avisado):
+        ahora = datetime.now()  # el reloj de la PC, como eleventa
+        if not self._cfg.get("apagar_pc"):
+            self._apagado = {"texto": "", "a_las": None}
+            return avisado
+        turnos, dia, archivos, corriendo = [], None, [], False
+        if ahora.hour >= A.DESDE or ahora.hour < A.HASTA:  # de día ni se consulta
+            import eleventa
+            con = V.conectar_eleventa(self._cfg)
+            try:
+                # El día de venta empezó hoy; pasada la medianoche, ayer.
+                dias = eleventa.turnos(con, datetime.combine((ahora - timedelta(hours=A.HASTA)).date(), datetime.min.time()))
+            finally:
+                con.close()
+            if dias:
+                dia = min(dias)
+                turnos = [t for ts in dias.values() for t in ts]
+            archivos, corriendo = A.respaldos(A.carpetas(self._cfg.get("respaldos"))), A.respaldando()
+        enviado = bool(dia) and self._ventas.get(dia) == dias[dia]
+        estado, texto = A.decidir(ahora, turnos, enviado, archivos, corriendo)
+        if turnos and all(t["cerrado"] for t in turnos) and not enviado:
+            self._despertar_catalogo.set()  # que no espere los 10 minutos
+        a_las = self._apagado["a_las"]
+        if estado == "LISTO" and self._no_apagar == dia:
+            texto = "Apagado: hoy no (cancelado)"
+        elif estado == "LISTO" and not a_las:
+            if not A.programar():
+                raise OSError("Windows no dejó programarlo")
+            a_las = f"{ahora + timedelta(seconds=A.AVISO):%H:%M}"
+            self._apagado = {"texto": f"Se apaga a las {a_las}", "a_las": a_las}
+            self.abrir("tablero")
+            return avisado
+        elif estado == "LISTO":
+            return avisado
+        elif a_las:  # abrieron un turno o empezó otro respaldo durante la cuenta regresiva
+            A.cancelar()
+        self._apagado = {"texto": texto, "a_las": None}
+        if estado == "SIN_RESPALDO" and avisado != dia and self._palmapp and self._palmapp.conectado:
+            self._palmapp.avisar_duena(f"respaldo_{dia}", "No se hizo el respaldo de eleventa",
+                                       "Ya cerraron las cajas y no hay respaldo completo de hoy. La computadora se queda prendida: hay que revisarla.",
+                                       "x")
+            return dia
+        return avisado
+
+    def apagar_pc(self, activo):
+        """Interruptor de Configuración. Solo en la PC que tiene los respaldos de eleventa (la Caja Principal)."""
+        if activo and not A.respaldos(A.carpetas(self._cfg.get("respaldos"))):
+            return {"ok": False, "mensaje": "En esta computadora no hay respaldos de eleventa. Actívalo solo en la Caja Principal."}
+        cfg = {**self._cfg, "apagar_pc": bool(activo)}
+        try:
+            V.guardar_config(cfg)
+        except OSError as e:
+            return {"ok": False, "mensaje": f"No se pudo guardar: {e}"}
+        self._cfg = cfg
+        if not activo and self._apagado["a_las"]:
+            A.cancelar()
+        return {"ok": True, "mensaje": "Se apagará sola al terminar el respaldo" if activo else "Ya no se apagará sola"}
+
+    def no_apagar(self):
+        if not A.cancelar():
+            return {"ok": False, "mensaje": "No se pudo cancelar: toca Inicio, escribe «shutdown -a» y da Enter."}
+        self._no_apagar = (datetime.now() - timedelta(hours=A.HASTA)).date()
+        self._apagado = {"texto": "Apagado: hoy no (cancelado)", "a_las": None}
+        return {"ok": True, "mensaje": "Cancelado: hoy no se apaga sola"}
 
     def _enviar_recargas(self):
         """El saldo se ve en el Tablero aunque falte PalmApp; a PalmApp (y los avisos) solo si esta caja está conectada."""
@@ -426,7 +510,7 @@ class Contador:
             "siempre_visible": self._cfg.get("siempre_visible", True),
             "version": VERSION, "nueva": self._nueva and {k: self._nueva.get(k) for k in ("versionName", "notas")},
             "actualizando": self._actualizando, "recargas": self._recargas,
-            "catalogo": self._catalogo, "tam_widget": self._tam_widget(),
+            "catalogo": self._catalogo, "apagado": self._apagado, "apagar_pc": bool(self._cfg.get("apagar_pc")), "tam_widget": self._tam_widget(),
             "mensajes": self._mensajes.resumen() if self._mensajes else {"n": 0},
         }
 

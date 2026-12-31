@@ -6,7 +6,8 @@ El detalle (costo, ganancia…) va aparte porque solo lo leen la gerente y la du
 """
 CADA = 10 * 60  # segundos
 PUBLICO = ("codigo", "nombre", "precio", "existencia", "granel")
-DETALLE = ("codigo", "costo", "costoAnterior", "ganancia", "precioAnterior", "mayoreo", "minimo", "impuesto")
+DETALLE = ("codigo", "costo", "costoAnterior", "ganancia", "precioAnterior", "mayoreo", "minimo", "impuesto",
+           "componentes")  # solo en combos y paquetes: [{codigo, cantidad}]
 PRECIO = ("codigo", "nombre", "precio", "granel")
 LOTE = 500      # IDs por documento (~60 KB; el límite de Firestore es 1 MB)
 
@@ -21,7 +22,7 @@ def lotes(productos):
     for p in productos:
         n = p["id"] // LOTE
         for f, campos in familias.items():
-            docs[f"{f}/{n:03d}"]["items"].append({k: p[k] for k in campos})
+            docs[f"{f}/{n:03d}"]["items"].append({k: p[k] for k in campos if k != "componentes" or p[k]})
     return docs
 
 
@@ -42,6 +43,9 @@ if __name__ == "__main__":
     a = {**resto, "id": 3, "codigo": "1056", "nombre": "Deshebrada", "precio": 189.0, "costo": 120.0, "granel": True, "existencia": None}
     b = {**resto, "id": 1200, "codigo": "750", "nombre": "Coca", "precio": 47.0, "costo": 38.5, "granel": False, "existencia": 12.0}
     hechos, subidos = [], {}
+    combo = [{"codigo": "1056", "cantidad": 2.0}]
+    assert lotes([a, {**a, "componentes": combo}])["productosCosto/000"]["items"][1]["componentes"] == combo
+    assert "componentes" not in lotes([a])["productosCosto/000"]["items"][0]
     guardar = lambda ruta, campos: hechos.append(ruta)
     publicar([a, b], subidos, guardar, 1)
     assert hechos == [f"{f}/{n:03d}" for n in range(3) for f in ("productos", "productosCosto", "precios")] + ["productos/estado"]

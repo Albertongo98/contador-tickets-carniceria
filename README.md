@@ -69,6 +69,10 @@ Ver `config.ejemplo.json`. El de la caja tiene la API key de Firebase y **no se 
 Al abrir y cada 10 min publica en PalmApp el catálogo de eleventa (precio, existencia y, solo para la gerente y la dueña, costo y ganancia):
 `catalogo.py`, chip **Productos** del Tablero. eleventa sigue siendo solo lectura. Prueba: `python catalogo.py`.
 
+### Apagar la PC al terminar el día (2.10)
+`apagado.py`, interruptor en el Tablero. Con todos los turnos cerrados, las ventas enviadas y el respaldo de eleventa completo, apaga con
+5 minutos de aviso y botón para cancelar. Prueba (nunca apaga de verdad): `python test_apagado.py`.
+
 ## Ventas por departamento en PalmApp (2.8)
 Cuando se cierran todos los turnos del día manda a PalmApp la venta por departamento, tomada de eleventa (`reporte.py`); si la
 PC se apagó antes, la manda al abrir. Solo la ve la dueña. Prueba: `python reporte.py`.
