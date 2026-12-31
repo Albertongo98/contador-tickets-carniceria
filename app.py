@@ -827,6 +827,7 @@ class Contador:
         self._completa.evaluate_js(f"mostrarVista({json.dumps(vista)}, {json.dumps(con)})")
         self._completa.show()
         self._completa.restore()
+        _meter_en_pantalla(self._completa)
         self._widget.hide()
 
     def al_widget(self):
@@ -844,6 +845,31 @@ def _esquinas_redondas(ventana):
     try:
         hwnd = ventana.native.Handle.ToInt64()
         dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(ctypes.c_int(2)), 4)
+    except Exception:
+        pass
+
+
+def _caber(ventana, area):
+    """(x, y, ancho, alto) para que la ventana (izq, arriba, der, abajo) quepa en el área libre del monitor."""
+    ancho, alto = min(ventana[2] - ventana[0], area[2] - area[0]), min(ventana[3] - ventana[1], area[3] - area[1])
+    return (max(area[0], min(ventana[0], area[2] - ancho)), max(area[1], min(ventana[1], area[3] - alto)), ancho, alto)
+
+
+def _meter_en_pantalla(ventana):
+    """Si se sale del monitor (en la caja la ✕ quedaba fuera), la mete y, si es más grande, la achica."""
+    try:
+        h, v = wintypes.HWND(ventana.native.Handle.ToInt64()), wintypes.RECT()
+        if user32.IsZoomed(h):
+            return
+        info = (ctypes.c_uint32 * 10)(40)  # MONITORINFO: tamaño, monitor (4), área sin la barra de tareas (4), banderas
+        user32.MonitorFromWindow.restype = wintypes.HMONITOR
+        user32.GetWindowRect(h, ctypes.byref(v))
+        if not user32.GetMonitorInfoW(wintypes.HMONITOR(user32.MonitorFromWindow(h, 2)), ctypes.byref(info)):
+            return
+        antes = (v.left, v.top, v.right, v.bottom)
+        x, y, ancho, alto = _caber(antes, [ctypes.c_int32(n).value for n in info[5:9]])
+        if (x, y, x + ancho, y + alto) != antes:
+            user32.SetWindowPos(h, None, x, y, ancho, alto, 0x0004 | 0x0010)  # NOZORDER | NOACTIVATE
     except Exception:
         pass
 
@@ -926,7 +952,7 @@ def main(c=None, instancia="ContadorTicketsLaPalma"):
         "Contador de Tickets · Carnicería", f"{UI}?modo=completa{V_UI}", js_api=c, **v,
         min_size=(420, 380), background_color="#F5E2C0", hidden=not completa)
     c._widget.events.shown += lambda: (_esquinas_redondas(c._widget), c.opacidad(False), _icono(c._widget), c._acomodar_widget())
-    c._completa.events.shown += lambda: _icono(c._completa)
+    c._completa.events.shown += lambda: (_icono(c._completa), _meter_en_pantalla(c._completa))
     c._widget.events.moved += _guardar_posicion
     c._completa.events.resized += lambda w, h: _guardar_ventana(width=w, height=h)
     c._completa.events.moved += lambda x, y: _guardar_ventana(x=x, y=y)

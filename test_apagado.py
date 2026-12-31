@@ -101,4 +101,6 @@ app.E.abrir = lambda: llamadas.append(("abrir", reloj[0])) or True  # la tarea c
 prende(0)
 assert [x[0] for x in llamadas] == ["abrir", "permiso"] and ordenes == ["/r"], "prueba como siempre antes de reiniciar"
 app.os.remove(marca); app.os.remove(marca + ".fallo")
+assert app._caber((280, 150, 1380, 900), (0, 0, 1280, 984)) == (180, 150, 1100, 750), "la ✕ quedaba fuera de la pantalla"
+assert app._caber((-50, -9, 2000, 1500), (0, 0, 1280, 984)) == (0, 0, 1280, 984)
 print("ok")
