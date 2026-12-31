@@ -12,6 +12,9 @@ from datetime import date, datetime, timedelta
 DIAS = 8  # hoy y una semana: lo que no se alcanzó a mandar y el mismo día de la semana pasada, para comparar
 
 
+DIAS_VENDIDO = 21  # por producto: siempre caben dos semanas completas de lunes a domingo (resumen de los lunes)
+
+
 def por_enviar(turnos, enviados, hoy):
     """Días completos (sin turnos abiertos, o ya pasados aunque alguien olvidara cerrar) que cambiaron desde el último envío."""
     return {d: ts for d, ts in turnos.items() if (d < hoy or all(t["cerrado"] for t in ts)) and enviados.get(d) != ts}
@@ -49,14 +52,14 @@ def publicar(con, enviados, guardar, ahora, ahora_ms, archivo, propios=None):
 
 
 def publicar_vendido(con, subidos, guardar, ahora, ahora_ms, deptos, servicios=()):
-    """`ventasProductos/{día}` (§26): cada producto vendido. La primera vuelta manda 8 días; después hoy y ayer, si cambiaron."""
+    """`ventasProductos/{día}` (§26): cada producto vendido. La primera vuelta manda 21 días; después hoy y ayer, si cambiaron."""
     import eleventa
-    desde = ahora.date() - timedelta(days=1 if subidos else DIAS - 1)
+    desde = ahora.date() - timedelta(days=1 if subidos else DIAS_VENDIDO - 1)
     for dia, items in eleventa.vendido_por_dia(con, eleventa.turnos(con, datetime.combine(desde, datetime.min.time())), deptos, servicios).items():
         if items and subidos.get(dia) != items:
             guardar(f"ventasProductos/{dia}", {"fecha": str(dia), "items": items, "enviadoEn": ahora_ms})
             subidos[dia] = items
-    for dia in [d for d in subidos if d <= ahora.date() - timedelta(days=DIAS)]:
+    for dia in [d for d in subidos if d <= ahora.date() - timedelta(days=DIAS_VENDIDO)]:
         del subidos[dia]
 
 
@@ -98,5 +101,5 @@ if __name__ == "__main__":
     subidos = {}
     for _ in range(2):
         publicar_vendido(None, subidos, guardar, datetime(2026, 12, 30, 15), 1, {})
-    assert hechos == ["ventasProductos/2026-12-30"] and pedidos == [date(2026, 12, 23), date(2026, 12, 29)], "solo si cambió; un día sin ventas no se manda"
+    assert hechos == ["ventasProductos/2026-12-30"] and pedidos == [date(2026, 12, 10), date(2026, 12, 29)], "solo si cambió; un día sin ventas no se manda"
     print("ok")

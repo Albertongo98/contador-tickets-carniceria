@@ -12,8 +12,9 @@ DETALLE = ("codigo", "costo", "costoAnterior", "ganancia", "precioAnterior", "ma
            "depto",        # el de La Palma (no el fiscal de eleventa); solo si tiene
            "semana",       # solo si se vendió esta semana y le falta el costo real o el departamento
            "contar",       # solo si conviene contarlo (surtido.py): {por, n}
+           "parado",       # solo si tiene existencia y no se vende ni se surte (quietos.parados): {venta, entro}
            "quieto")       # solo si lleva un año sin nada (quietos.py): {venta, cambio}
-SI_HAY = ("componentes", "inventario", "depto", "semana", "contar", "quieto")
+SI_HAY = ("componentes", "inventario", "depto", "semana", "contar", "parado", "quieto")
 PRECIO = ("codigo", "nombre", "precio", "granel")
 SURTIDO = ("codigo", "porDia", "caja", "entradas")  # §27, aparte: dice cuánto se vende y solo lo lee quien puede ver las ventas
 LOTE = 500      # IDs por documento (~60 KB; el límite de Firestore es 1 MB)
@@ -56,6 +57,7 @@ def publicar(productos, subidos, guardar, ahora_ms):
             guardar(ruta, campos)
             subidos[ruta] = campos
     guardar("productos/estado", {"revisadoEn": ahora_ms, "total": len(productos)})
+    guardar("precios/estado", {"revisadoEn": ahora_ms})  # la tablet de la carnicería: ¿los precios de las etiquetas están al día?
 
 
 if __name__ == "__main__":
@@ -74,13 +76,13 @@ if __name__ == "__main__":
     assert "componentes" not in lotes([a])["productosCosto/000"]["items"][0]
     guardar = lambda ruta, campos: hechos.append(ruta)
     publicar([a, b], subidos, guardar, 1)
-    assert hechos == [f"{f}/{n:03d}" for n in range(3) for f in ("productos", "productosCosto", "precios", "surtido")] + ["productos/estado"]
+    assert hechos == [f"{f}/{n:03d}" for n in range(3) for f in ("productos", "productosCosto", "precios", "surtido")] + ["productos/estado", "precios/estado"]
     assert all(set(i) == set(PRECIO) for r, c in subidos.items() if r.startswith("precios/") for i in c["items"]), "costo expuesto"
     assert all(set(i) == set(PUBLICO) for r, c in subidos.items() if r.startswith("productos/") for i in c["items"]), "costo expuesto"
     hechos.clear(); publicar([a, {**b, "existencia": 11.0}], subidos, guardar, 2)
-    assert hechos == ["productos/002", "productos/estado"], "solo sube el lote que cambió (la existencia no toca precios)"
+    assert hechos == ["productos/002", "productos/estado", "precios/estado"], "solo sube el lote que cambió (la existencia no toca precios)"
     hechos.clear(); publicar([{**a, "precio": 195.0}, {**b, "existencia": 11.0}], subidos, guardar, 2)
-    assert hechos == ["productos/000", "precios/000", "productos/estado"], "un precio nuevo llega a la tablet"
+    assert hechos == ["productos/000", "precios/000", "productos/estado", "precios/estado"], "un precio nuevo llega a la tablet"
     vende = lotes([{**a, "porDia": 2.5, "caja": None, "entradas": []}, b])
     assert vende["surtido/000"] == {"items": [{"codigo": "1056", "porDia": 2.5, "caja": None, "entradas": []}]} and vende["surtido/002"] == {"items": []}
     assert "porDia" not in vende["productosCosto/000"]["items"][0], "cuánto se vende no va con el costo"
