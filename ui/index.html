@@ -278,6 +278,12 @@
         <div class="acciones"><button onclick="guardarConfig()">Guardar y probar</button></div>
       </div>
       <div class="modal hoja">
+        <h4>TotalizadorSAT</h4>
+        <p style="margin:0;color:var(--gris)">Baja solo las facturas del SAT y las manda a PalmApp. Se configura una vez con la e.firma del negocio; después no hay que abrirlo.</p>
+        <div class="msg" id="tot-msg" style="color:var(--gris)"></div>
+        <div class="acciones"><button id="btn-totalizador" class="suave" onclick="api().totalizador().then(refrescar)">⬇ Instalar TotalizadorSAT</button></div>
+      </div>
+      <div class="modal hoja">
         <h4>Actualizaciones</h4>
         <p style="margin:0;color:var(--gris)">Versión <b id="act-version">—</b>. Se revisa sola al abrir y cada 6 horas; al actualizar se cierra un momento y vuelve a abrir. Los datos de la caja no se tocan.</p>
         <p id="act-notas" class="oculto" style="margin:10px 0 0"></p>
@@ -510,6 +516,10 @@ async function refrescar() {
   if (s.nueva) $('act-notas').textContent = `Nueva: ${s.nueva.versionName}` + (s.nueva.notas ? ` — ${s.nueva.notas}` : '');
   $('btn-actualizar').classList.toggle('oculto', !s.nueva || !!s.actualizando);
   if (s.actualizando) $('act-msg').textContent = s.actualizando;
+  const t = s.totalizador;
+  $('tot-msg').textContent = t.texto;
+  $('btn-totalizador').disabled = t.ocupado;
+  $('btn-totalizador').textContent = !t.instalada ? '⬇ Instalar TotalizadorSAT' : t.nueva ? `⬆ Actualizar a la ${t.nueva}` : 'Abrir TotalizadorSAT';
 
   const c = s.conteo;
   $('n-impresos').textContent = n(s.impresos);

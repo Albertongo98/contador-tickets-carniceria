@@ -31,6 +31,7 @@ import mensajes as M
 import quietos as Q
 import recargas as R
 import reporte
+import totalizador as T
 import verificar as V
 from registro import Registro
 
@@ -128,6 +129,7 @@ class Contador:
         self._widget = self._completa = None
         self._saliendo = False
         self._nueva, self._actualizando = None, None  # versión publicada más nueva; texto del avance al actualizar
+        self._totalizador = {"texto": "", "nueva": None, "ocupado": False}  # nueva: versión publicada más nueva que la instalada
         threading.Thread(target=self._ciclo, daemon=True).start()
         threading.Thread(target=self._vigilar_foco, daemon=True).start()
         threading.Thread(target=self._vigilar_version, daemon=True).start()
@@ -164,6 +166,8 @@ class Contador:
             return {"ok": False, "mensaje": "Primero conecta esta caja con PalmApp (Tablero)."}
         try:
             v = self._palmapp.version_publicada("contador")
+            t = self._palmapp.version_publicada("totalizadorsat")
+            self._totalizador["nueva"] = t["versionName"] if t and T.instalada() and t["versionCode"] > T.instalada()["versionCode"] else None
         except Exception as e:
             return {"ok": False, "mensaje": f"No se pudo revisar: {e}"}
         self._nueva = v if v and v.get("versionCode", 0) > VERSION_CODE else None
@@ -206,6 +210,31 @@ class Contador:
             self._ultimo = {"n": self._ultimo["n"] + 1, "tipo": "error", "texto": f"No se pudo actualizar: {e}"}
             if tmp:
                 shutil.rmtree(tmp, ignore_errors=True)
+
+    # --- TotalizadorSAT (totalizador.py): se instala desde Configuración ---------------------------------------------
+    def totalizador(self):
+        """Botón de Configuración: instala, actualiza o abre TotalizadorSAT, lo que toque."""
+        if self._totalizador["ocupado"]:
+            return
+        if T.instalada() and not self._totalizador["nueva"]:
+            os.startfile(T.PROGRAMA)
+            return
+        self._totalizador.update(ocupado=True, texto="Descargando…")
+        threading.Thread(target=self._instalar_totalizador, daemon=True).start()
+
+    def _instalar_totalizador(self):
+        try:
+            if not (self._palmapp and self._palmapp.conectado):
+                raise ValueError("primero conecta esta caja con PalmApp (Tablero)")
+            v = self._palmapp.version_publicada("totalizadorsat")
+            if not v:
+                raise ValueError("todavía no está publicado")
+            T.instalar(v, self._palmapp.descargar, lambda f: self._totalizador.update(texto=f"Descargando {f:.0%}"))
+            self._totalizador.update(nueva=None, texto="Listo: quedó en el escritorio.")
+            os.startfile(T.PROGRAMA)
+        except Exception as e:
+            self._totalizador["texto"] = f"No se pudo instalar: {e}"
+        self._totalizador["ocupado"] = False
 
     # --- Revisión en segundo plano ------------------------------------------------------------------------------
     def _ciclo(self):
@@ -663,6 +692,7 @@ class Contador:
             "autoinicio": autoinicio_activo() if getattr(sys, "frozen", False) else None,  # None: no aplica (desarrollo)
             "siempre_visible": self._cfg.get("siempre_visible", True),
             "version": VERSION, "nueva": self._nueva and {k: self._nueva.get(k) for k in ("versionName", "notas")},
+            "totalizador": {**self._totalizador, "instalada": (T.instalada() or {}).get("versionName")},
             "actualizando": self._actualizando, "recargas": self._recargas,
             "catalogo": self._catalogo, "apagado": self._apagado, "arranque": self._arranque, "abrir_eleventa": bool(self._cfg.get("abrir_eleventa")), "apagar_pc": bool(self._cfg.get("apagar_pc")), "tam_widget": self._tam_widget(),
             "mensajes": self._mensajes.resumen() if self._mensajes else {"n": 0},
