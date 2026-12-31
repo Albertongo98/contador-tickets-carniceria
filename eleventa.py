@@ -260,6 +260,43 @@ def ventas_por_dia(con, dias, deptos):
     return res
 
 
+# GANANCIA es por unidad. Si es igual al precio, el producto no tenía costo al venderse: esa ganancia no es real.
+VENDIDO = """
+SELECT t.TURNO_ID, TRIM(a.PRODUCTO_CODIGO), a.DEPARTAMENTO_ID, EXTRACT(HOUR FROM a.AGREGADO_EN), MAX(a.PRODUCTO_NOMBRE), MAX(p.TVENTA),
+       SUM(a.CANTIDAD), SUM(a.TOTAL_ARTICULO), SUM(CASE WHEN a.GANANCIA < a.PRECIO_USADO - 0.005 THEN a.CANTIDAD * a.GANANCIA END),
+       SUM(CASE WHEN a.GANANCIA < a.PRECIO_USADO - 0.005 THEN 0 ELSE a.TOTAL_ARTICULO END)
+FROM VENTATICKETS_ARTICULOS a JOIN VENTATICKETS t ON t.ID = a.TICKET_ID LEFT JOIN PRODUCTOS p ON p.CODIGO = a.PRODUCTO_CODIGO
+WHERE a.ID > ? AND t.ESTA_CANCELADO = 'f' AND t.ESTA_ABIERTO = 'f' GROUP BY 1, 2, 3, 4"""
+
+
+def vendido_por_dia(con, dias, deptos, servicios=()):
+    """{día: [producto]} de `dias` (de `turnos()`): cuánto se vendió de cada uno, su ganancia y en qué horas. Por turno, como
+    `ventas_por_dia`: los totales suman lo mismo. `sinCosto` = lo vendido sin costo capturado; ahí no se inventa ganancia (las recargas no llevan).
+    `servicios`: códigos que de verdad no cuestan (impresiones, comisión de tarjeta): todo es ganancia."""
+    if not dias:
+        return {}
+    cur = con.cursor()
+    cur.execute(VENDIDO, (primer_id_desde(con, datetime.combine(min(dias), datetime.min.time())),))
+    dia_de = {t["id"]: dia for dia, ts in dias.items() for t in ts}
+    res = {dia: {} for dia in dias}
+    for turno, cod, dep, hora, nombre, tventa, cantidad, total, ganancia, sin in cur:
+        if turno not in dia_de:
+            continue
+        if cod in servicios:
+            ganancia, sin = float(ganancia or 0) + float(sin or 0), 0
+        p = res[dia_de[turno]].setdefault(cod, {
+            "codigo": cod, "nombre": (nombre or "").strip(), "granel": tventa == "D", "depto": "Recargas" if dep == 52 else deptos.get(cod, "Sin departamento"),
+            "cantidad": 0.0, "total": 0.0, "ganancia": 0.0, "sinCosto": 0.0, "horas": {}})
+        for k, v in (("cantidad", cantidad), ("total", total), ("ganancia", ganancia), ("sinCosto", 0 if dep == 52 else sin)):
+            p[k] += float(v or 0)
+        h = str(hora or 0)
+        p["horas"][h] = round(p["horas"].get(h, 0) + float(total or 0), 2)
+    for ps in res.values():
+        for p in ps.values():
+            p.update(cantidad=round(p["cantidad"], 3), **{k: round(p[k], 2) for k in ("total", "ganancia", "sinCosto")})
+    return {dia: sorted(ps.values(), key=lambda p: -p["total"]) for dia, ps in res.items()}
+
+
 # Los acumulados con los que eleventa dibuja su «Resumen de Ventas»: un renglón por día y caja, al día con cada venta.
 PERIODO = """
 SELECT o.ID, o.DIA, o.ID_CAJA, c.NOMBRE, o.NUMERO_VENTAS, o.ACUMULADO_VENTAS, o.ACUMULADO_GANANCIA,

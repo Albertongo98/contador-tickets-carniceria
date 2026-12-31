@@ -9,8 +9,10 @@ PUBLICO = ("codigo", "nombre", "precio", "existencia", "granel")
 DETALLE = ("codigo", "costo", "costoAnterior", "ganancia", "precioAnterior", "mayoreo", "minimo", "impuesto",
            "componentes",  # solo en combos y paquetes: [{codigo, cantidad}]
            "inventario",   # solo si la existencia es imposible: {antes, entro, cuando}
+           "depto",        # el de La Palma (no el fiscal de eleventa); solo si tiene
+           "semana",       # solo si se vendió esta semana y le falta el costo real o el departamento
            "quieto")       # solo si lleva un año sin nada (quietos.py): {venta, cambio}
-SI_HAY = ("componentes", "inventario", "quieto")
+SI_HAY = ("componentes", "inventario", "depto", "semana", "quieto")
 PRECIO = ("codigo", "nombre", "precio", "granel")
 LOTE = 500      # IDs por documento (~60 KB; el límite de Firestore es 1 MB)
 
@@ -35,6 +37,11 @@ def inventario_nuevo(productos, avisados):
     return mal, [n for c, n in mal.items() if c not in avisados]
 
 
+def sin_costo_real(productos, servicios=()):
+    """Se venden y no tienen costo, o cuestan más de lo que dejan. Los combos no: su costo sale de los ingredientes."""
+    return [p for p in productos if p["quieto"] is None and p["codigo"] not in servicios and not p["componentes"] and (not p["costo"] or p["ganancia"] <= 0) and p["precio"] > 0]
+
+
 def publicar(productos, subidos, guardar, ahora_ms):
     """Sube lo que cambió respecto a `subidos` (se actualiza aquí) y al final `productos/estado` con la hora.
     Si algo falla a medias, lo que faltó se reintenta en la siguiente vuelta y la hora no avanza."""
@@ -52,6 +59,9 @@ if __name__ == "__main__":
     a = {**resto, "id": 3, "codigo": "1056", "nombre": "Deshebrada", "precio": 189.0, "costo": 120.0, "granel": True, "existencia": None}
     b = {**resto, "id": 1200, "codigo": "750", "nombre": "Coca", "precio": 47.0, "costo": 38.5, "granel": False, "existencia": 12.0}
     hechos, subidos = [], {}
+    normal = {**b, "ganancia": 8.5}
+    assert sin_costo_real([normal, {**normal, "costo": None, "ganancia": None}, {**normal, "ganancia": -1.0}, {**normal, "costo": None, "quieto": {}}])[0]["costo"] is None
+    assert len(sin_costo_real([normal, {**normal, "costo": None, "ganancia": None}, {**normal, "ganancia": -1.0}, {**normal, "costo": None, "quieto": {}}])) == 2
     combo = [{"codigo": "1056", "cantidad": 2.0}]
     assert lotes([a, {**a, "componentes": combo}])["productosCosto/000"]["items"][1]["componentes"] == combo
     raro = {**b, "existencia": 57501020.0, "inventario": {"antes": 2.0, "entro": 57501012.0, "cuando": "2026-12-21T11:42"}}

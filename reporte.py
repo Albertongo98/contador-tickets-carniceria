@@ -32,7 +32,8 @@ def departamentos(con, archivo, abierta):
     return deptos
 
 
-def publicar(con, enviados, guardar, ahora, ahora_ms, archivo):
+def publicar(con, enviados, guardar, ahora, ahora_ms, archivo, propios=None):
+    """`propios`: {código: departamento} que pusieron en PalmApp; manda sobre el de antes."""
     import eleventa
     turnos = eleventa.turnos(con, datetime.combine(ahora.date() - timedelta(days=DIAS - 1), datetime.min.time()))
     faltan = por_enviar(turnos, enviados, ahora.date())
@@ -41,10 +42,22 @@ def publicar(con, enviados, guardar, ahora, ahora_ms, archivo):
     deptos = departamentos(con, archivo, any(not t["cerrado"] for t in turnos.get(ahora.date(), [])))
     if deptos is None:
         return
-    for v in eleventa.ventas_por_dia(con, faltan, deptos):
+    for v in eleventa.ventas_por_dia(con, faltan, {**deptos, **(propios or {})}):
         guardar(f"ventasTienda/{v['fecha']}", {**v, "enviadoEn": ahora_ms})
         dia = datetime.strptime(v["fecha"], "%Y-%m-%d").date()
         enviados[dia] = faltan[dia]
+
+
+def publicar_vendido(con, subidos, guardar, ahora, ahora_ms, deptos, servicios=()):
+    """`ventasProductos/{día}` (§26): cada producto vendido. La primera vuelta manda 8 días; después hoy y ayer, si cambiaron."""
+    import eleventa
+    desde = ahora.date() - timedelta(days=1 if subidos else DIAS - 1)
+    for dia, items in eleventa.vendido_por_dia(con, eleventa.turnos(con, datetime.combine(desde, datetime.min.time())), deptos, servicios).items():
+        if items and subidos.get(dia) != items:
+            guardar(f"ventasProductos/{dia}", {"fecha": str(dia), "items": items, "enviadoEn": ahora_ms})
+            subidos[dia] = items
+    for dia in [d for d in subidos if d <= ahora.date() - timedelta(days=DIAS)]:
+        del subidos[dia]
 
 
 def publicar_meses(con, subidos, guardar, ahora, ahora_ms):
@@ -78,4 +91,12 @@ if __name__ == "__main__":
     assert pedidos == [date(2025, 1, 1), date(2026, 11, 1)]
     publicar_meses(None, subidos, guardar, datetime(2027, 1, 1, 9), 3)
     assert pedidos[-1] == date(2026, 12, 1), "en enero todavía revisa diciembre"
+
+    vendido, hechos = {date(2026, 12, 30): [{"codigo": "1"}], date(2026, 12, 29): []}, []
+    pedidos.clear()
+    sys.modules["eleventa"] = types.SimpleNamespace(turnos=lambda con, d: pedidos.append(d.date()), vendido_por_dia=lambda *a: vendido)
+    subidos = {}
+    for _ in range(2):
+        publicar_vendido(None, subidos, guardar, datetime(2026, 12, 30, 15), 1, {})
+    assert hechos == ["ventasProductos/2026-12-30"] and pedidos == [date(2026, 12, 23), date(2026, 12, 29)], "solo si cambió; un día sin ventas no se manda"
     print("ok")

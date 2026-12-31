@@ -80,6 +80,8 @@ for imp, k in ((None, 1), (",3,", 1.08), (",4,", 1.08)):
     no("no se confirmó", codigo=cod, precio=precio * 10, antesPrecio=precio)
 for malo in (0, -5, float("nan"), float("inf"), 7501055300594, "12", True):
     no("no es válido", codigo=cod, precio=malo, antesPrecio=precio, confirmado=True)
+sin = q("SELECT FIRST 1 TRIM(CODIGO), PFINAL FROM PRODUCTOS WHERE COALESCE(PCOSTO, 0) = 0 AND PFINAL > 5 AND PVENTA = PFINAL AND COALESCE(IMPUESTOS, '') = '' AND ELIMINADO_EN IS NULL")[0]
+no("Falta el costo", codigo=sin[0], precio=sin[1] + 1, antesPrecio=sin[1])
 no("semana", codigo=cod, precio=precio + 1, antesPrecio=precio, en=EN - 8 * 86400_000)
 no("ya no existe", codigo="nada", precio=1.0)
 no("especial", codigo="PS", precio=2.0, antesPrecio=1.0)

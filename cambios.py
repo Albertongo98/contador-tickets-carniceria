@@ -92,6 +92,8 @@ def _precio(cur, p, c, ahora):
         cambia[campo] = nuevo
     if not cambia:
         return
+    if not cambia.get("costo", pcosto) and c.get("servicio") is not True:
+        raise NoSePuede("Falta el costo real. Ponlo junto con el precio.")
     precio, costo = cambia.get("precio", pfinal), cambia.get("costo", pcosto or 0)
     grande = any(a and not 0.5 <= n / a <= 1.5 for n, a in ((precio, pfinal), (costo, pcosto)))
     if (grande or precio / k < costo) and c.get("confirmado") is not True:
