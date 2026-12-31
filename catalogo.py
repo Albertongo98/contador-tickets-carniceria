@@ -8,8 +8,9 @@ CADA = 10 * 60  # segundos
 PUBLICO = ("codigo", "nombre", "precio", "existencia", "granel")
 DETALLE = ("codigo", "costo", "costoAnterior", "ganancia", "precioAnterior", "mayoreo", "minimo", "impuesto",
            "componentes",  # solo en combos y paquetes: [{codigo, cantidad}]
-           "inventario")   # solo si la existencia es imposible: {antes, entro, cuando}
-SI_HAY = ("componentes", "inventario")
+           "inventario",   # solo si la existencia es imposible: {antes, entro, cuando}
+           "quieto")       # solo si lleva un año sin nada (quietos.py): {venta, cambio}
+SI_HAY = ("componentes", "inventario", "quieto")
 PRECIO = ("codigo", "nombre", "precio", "granel")
 LOTE = 500      # IDs por documento (~60 KB; el límite de Firestore es 1 MB)
 

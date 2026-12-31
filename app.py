@@ -28,12 +28,13 @@ import apagado as A
 import arranque as E
 import catalogo as K
 import mensajes as M
+import quietos as Q
 import recargas as R
 import reporte
 import verificar as V
 from registro import Registro
 
-VERSION, VERSION_CODE = "2.10", 30  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
+VERSION, VERSION_CODE = "2.11", 31  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
 CADA = 60  # segundos entre revisiones automáticas
 CADA_VERSION = 6 * 3600  # buscar actualizaciones al abrir y cada 6 h
 CONTROL = re.compile(r"^(\d{6})\D(\d{1,5})$")  # HHmmss-folio (el lector puede mandar ' en vez de -)
@@ -142,6 +143,7 @@ class Contador:
         self._catalogo = {"texto": "Productos: consultando…", "mal": False}  # chip del Tablero
         self._ventas = {}  # días de venta ya enviados a PalmApp
         self._despertar_catalogo = threading.Event()
+        self._quietos = (None, {}, None)  # día, {id: quieto}, códigos libres
         threading.Thread(target=self._vigilar_catalogo, daemon=True).start()
         self._apagado = {"texto": "", "a_las": None}  # a_las: hora programada, mientras se puede cancelar
         self._no_apagar = None  # día de venta en que alguien tocó «No apagar hoy»
@@ -370,10 +372,21 @@ class Contador:
         import eleventa
         con = V.conectar_eleventa(self._cfg)
         try:
-            productos = eleventa.productos(con)
+            productos, error = eleventa.productos(con), ""
+            hoy = V.ahora_juarez().date()
+            if self._quietos[0] != hoy:  # una vez al día, al prender
+                try:
+                    self._quietos = (hoy, *Q.revisar(con, hoy))
+                except Exception as e:  # se queda lo de ayer y se reintenta en la siguiente vuelta
+                    error = f" · Sin movimiento ✗ {str(e)[:60]}"
+            for p in productos:
+                p["quieto"] = self._quietos[1].get(p["id"])
             guardar, ahora, ms = self._palmapp.guardador(), V.ahora_juarez(), int(time.time() * 1000)
             K.publicar(productos, subidos, guardar, ms)
-            self._catalogo = {"texto": f"Productos {len(productos):,} · {ahora:%H:%M}", "mal": False}
+            if self._quietos[2] and subidos.get("productosCosto/codigos") != self._quietos[2]:
+                guardar("productosCosto/codigos", self._quietos[2])
+                subidos["productosCosto/codigos"] = self._quietos[2]
+            self._catalogo = {"texto": f"Productos {len(productos):,} · {ahora:%H:%M}{error}", "mal": bool(error)}
             for nombre, enviar in (  # aparte cada uno: si uno falla, lo demás ya quedó al día
                     ("Ventas", lambda: reporte.publicar(con, ventas, guardar, ahora, ms, os.path.join(V.carpeta(), "departamentos.json"))),
                     ("Resumen", lambda: reporte.publicar_meses(con, meses, guardar, ahora, ms)),
