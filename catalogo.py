@@ -1,4 +1,5 @@
-"""Catálogo de eleventa → PalmApp (`productos/{lote}` y `productosCosto/{lote}`; contrato: PalmaBridge CONEXIONES §12).
+"""Catálogo de eleventa → PalmApp (`productos/{lote}` y `productosCosto/{lote}`; contrato: PalmaBridge CONEXIONES §12) y precios
+para la tablet de la carnicería (`precios/{lote}`, §17: sin existencia, así solo cambia cuando cambia un precio).
 
 Los productos van en lotes por ID (no uno por documento: serían ~6,200 escrituras) y solo se sube el lote que cambió.
 El detalle (costo, ganancia…) va aparte porque solo lo leen la gerente y la dueña. Prueba: python catalogo.py
@@ -6,6 +7,7 @@ El detalle (costo, ganancia…) va aparte porque solo lo leen la gerente y la du
 CADA = 10 * 60  # segundos
 PUBLICO = ("codigo", "nombre", "precio", "existencia", "granel")
 DETALLE = ("codigo", "costo", "costoAnterior", "ganancia", "precioAnterior", "mayoreo", "minimo", "impuesto")
+PRECIO = ("codigo", "nombre", "precio", "granel")
 LOTE = 500      # IDs por documento (~60 KB; el límite de Firestore es 1 MB)
 
 
@@ -13,12 +15,13 @@ def lotes(productos):
     """{ruta del documento: campos} de todo el catálogo."""
     # ponytail: si algún día se borraran TODOS los productos del último lote, ese documento quedaría viejo.
     docs = {}
+    familias = {"productos": PUBLICO, "productosCosto": DETALLE, "precios": PRECIO}
     for n in range(max(p["id"] for p in productos) // LOTE + 1):
-        docs[f"productos/{n:03d}"], docs[f"productosCosto/{n:03d}"] = {"items": []}, {"items": []}
+        docs.update({f"{f}/{n:03d}": {"items": []} for f in familias})
     for p in productos:
         n = p["id"] // LOTE
-        docs[f"productos/{n:03d}"]["items"].append({k: p[k] for k in PUBLICO})
-        docs[f"productosCosto/{n:03d}"]["items"].append({k: p[k] for k in DETALLE})
+        for f, campos in familias.items():
+            docs[f"{f}/{n:03d}"]["items"].append({k: p[k] for k in campos})
     return docs
 
 
@@ -41,11 +44,13 @@ if __name__ == "__main__":
     hechos, subidos = [], {}
     guardar = lambda ruta, campos: hechos.append(ruta)
     publicar([a, b], subidos, guardar, 1)
-    assert hechos == ["productos/000", "productosCosto/000", "productos/001", "productosCosto/001", "productos/002",
-                      "productosCosto/002", "productos/estado"]
+    assert hechos == [f"{f}/{n:03d}" for n in range(3) for f in ("productos", "productosCosto", "precios")] + ["productos/estado"]
+    assert all(set(i) == set(PRECIO) for r, c in subidos.items() if r.startswith("precios/") for i in c["items"]), "costo expuesto"
     assert all(set(i) == set(PUBLICO) for r, c in subidos.items() if r.startswith("productos/") for i in c["items"]), "costo expuesto"
     hechos.clear(); publicar([a, {**b, "existencia": 11.0}], subidos, guardar, 2)
-    assert hechos == ["productos/002", "productos/estado"], "solo sube el lote que cambió"
+    assert hechos == ["productos/002", "productos/estado"], "solo sube el lote que cambió (la existencia no toca precios)"
+    hechos.clear(); publicar([{**a, "precio": 195.0}, {**b, "existencia": 11.0}], subidos, guardar, 2)
+    assert hechos == ["productos/000", "precios/000", "productos/estado"], "un precio nuevo llega a la tablet"
     hechos.clear(); publicar([a], subidos, guardar, 3)
     assert "productosCosto/002" not in hechos or subidos["productos/002"] == {"items": []}
 
