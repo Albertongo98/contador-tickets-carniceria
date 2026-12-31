@@ -2,10 +2,12 @@
 
 Se manda al cerrar todos los turnos del día (la PC sigue prendida mientras eleventa respalda); si se apagó antes, al abrir.
 Solo la lee la dueña. eleventa: solo lectura. Prueba: python reporte.py
+
+Aparte, `ventasMes/{yyyy-MM}` (§15): lo mismo que el «Resumen de Ventas» de eleventa, por día y caja, cada 10 min si cambió.
 """
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 DIAS = 8  # hoy y una semana: lo que no se alcanzó a mandar y el mismo día de la semana pasada, para comparar
 
@@ -45,12 +47,35 @@ def publicar(con, enviados, guardar, ahora, ahora_ms, archivo):
         enviados[dia] = faltan[dia]
 
 
+def publicar_meses(con, subidos, guardar, ahora, ahora_ms):
+    """La primera vuelta manda desde enero del año pasado (~1 s, tablas chicas); después solo el mes en curso y el anterior."""
+    import eleventa
+    hoy = ahora.date()
+    desde = (hoy.replace(day=1) - timedelta(days=1)).replace(day=1) if subidos else date(hoy.year - 1, 1, 1)
+    for mes, dias in eleventa.ventas_por_mes(con, desde).items():
+        if subidos.get(mes) != dias:
+            guardar(f"ventasMes/{mes}", {"mes": mes, "dias": dias, "enviadoEn": ahora_ms})
+            subidos[mes] = dias
+
+
 if __name__ == "__main__":
-    from datetime import date
     ayer, hoy = date(2026, 12, 29), date(2026, 12, 30)
     a, c = {"id": 1, "cerrado": False}, {"id": 2, "cerrado": True}
     assert por_enviar({ayer: [c], hoy: [a, c]}, {}, hoy) == {ayer: [c]}, "hoy espera a que cierren todas las cajas"
     assert por_enviar({ayer: [a], hoy: [c]}, {}, hoy) == {ayer: [a], hoy: [c]}, "un turno olvidado no detiene el reporte de ayer"
     assert por_enviar({hoy: [c]}, {hoy: [c]}, hoy) == {}, "no se repite"
     assert por_enviar({hoy: [c, {**c, "id": 3}]}, {hoy: [c]}, hoy), "si abren otro turno y lo cierran, se corrige"
+
+    import sys
+    import types
+    pedidos, hechos, meses = [], [], {"2026-11": [1], "2026-12": [2]}
+    sys.modules["eleventa"] = types.SimpleNamespace(ventas_por_mes=lambda con, desde: pedidos.append(desde) or dict(meses))
+    subidos, guardar = {}, lambda ruta, campos: hechos.append(ruta)
+    publicar_meses(None, subidos, guardar, datetime(2026, 12, 30, 15), 1)
+    meses["2026-12"] = [3]
+    publicar_meses(None, subidos, guardar, datetime(2026, 12, 30, 15, 10), 2)
+    assert hechos == ["ventasMes/2026-11", "ventasMes/2026-12", "ventasMes/2026-12"], "solo el mes que cambió"
+    assert pedidos == [date(2025, 1, 1), date(2026, 11, 1)]
+    publicar_meses(None, subidos, guardar, datetime(2027, 1, 1, 9), 3)
+    assert pedidos[-1] == date(2026, 12, 1), "en enero todavía revisa diciembre"
     print("ok")

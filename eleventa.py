@@ -183,3 +183,50 @@ def ventas_por_dia(con, dias, deptos):
                     "departamentos": [{"nombre": n, "total": round(v, 2)} for n, v in
                                       sorted(sumas[dia].items(), key=lambda x: -x[1]) if round(v, 2)]})
     return res
+
+
+# Los acumulados con los que eleventa dibuja su «Resumen de Ventas»: un renglón por día y caja, al día con cada venta.
+PERIODO = """
+SELECT o.ID, o.DIA, o.ID_CAJA, c.NOMBRE, o.NUMERO_VENTAS, o.ACUMULADO_VENTAS, o.ACUMULADO_GANANCIA,
+       COALESCE(o.VENTAS_EFECTIVO, 0) - COALESCE(o.DEVOLUCIONES_VENTAS_EFECTIVO, 0),
+       COALESCE(o.VENTAS_TARJETA, 0) - COALESCE(o.DEVOLUCIONES_VENTAS_TARJETA, 0),
+       COALESCE(o.VENTAS_CREDITO, 0) - COALESCE(o.DEVOLUCIONES_VENTAS_CREDITO, 0)
+FROM CORTE_OPERACIONES o LEFT JOIN CAJAS c ON c.ID = o.ID_CAJA WHERE o.DIA >= ? ORDER BY o.DIA, o.ID_CAJA"""
+PERIODO_DEPTOS = """
+SELECT d.ID_OPERACION, p.NOMBRE, d.ACUMULADO_VENTAS FROM CORTE_VENTAS_DEPTO_OPERACIONES d
+LEFT JOIN DEPARTAMENTOS p ON p.ID = d.ID_DEPARTAMENTO WHERE d.ID_OPERACION >= ?"""
+PERIODO_IMPUESTOS = """
+SELECT i.ID_OPERACION, m.NOMBRE, m.PORCENTAJE, i.ACUMULADO_IMPUESTOS, i.ACUMULADO_VENTAS_GRAVADAS
+FROM CORTE_IMP_COBRADOS_OPERACION i JOIN IMPUESTOS m ON m.ID = i.ID_IMPUESTO WHERE i.ID_OPERACION >= ?"""
+
+
+def ventas_por_mes(con, desde):
+    """{«2026-11»: [renglón por día y caja]} desde `desde` (date): los mismos números que el «Resumen de Ventas» de
+    eleventa, con cada caja aparte (allá se ve una a la vez). `otros` = lo que no es efectivo, tarjeta ni crédito.
+    Con 4 decimales a propósito: eleventa suma sin redondear y redondea al final; a centavos por día saldría distinto a su pantalla."""
+    cur = con.cursor()
+    cur.execute(PERIODO, (desde,))
+    ops = {}
+    for id_, dia, caja, nombre, n, *montos in cur:
+        ventas, ganancia, efectivo, tarjeta, credito = (round(float(m or 0), 4) for m in montos)
+        ops[id_] = {"fecha": f"{dia:%Y-%m-%d}", "caja": (nombre or f"Caja {caja}").strip(), "tickets": n or 0, "ventas": ventas,
+                    "ganancia": ganancia, "efectivo": efectivo, "tarjeta": tarjeta, "credito": credito,
+                    "otros": round(ventas - efectivo - tarjeta - credito, 2) + 0.0, "departamentos": {}, "impuestos": {}}
+    if not ops:
+        return {}
+    cur.execute(PERIODO_DEPTOS, (min(ops),))
+    for op, nombre, total in cur:
+        if op in ops and round(float(total or 0), 2):
+            n = re.sub(r"\s*\(?Eliminado \d.*", "", (nombre or "Sin departamento").strip()).strip("- ")
+            d = ops[op]["departamentos"]
+            d[n] = round(d.get(n, 0) + float(total), 4)
+    cur.execute(PERIODO_IMPUESTOS, (min(ops),))
+    for op, nombre, pct, cobrado, gravado in cur:
+        if op in ops and (cobrado or gravado):
+            i = ops[op]["impuestos"].setdefault(f"{nombre.strip()} {pct:g}%", {"cobrado": 0, "gravado": 0})
+            i["cobrado"], i["gravado"] = round(i["cobrado"] + float(cobrado or 0), 4), round(i["gravado"] + float(gravado or 0), 4)
+    meses = {}
+    for o in ops.values():
+        if o["ventas"] or o["tickets"]:
+            meses.setdefault(o["fecha"][:7], []).append(o)
+    return meses

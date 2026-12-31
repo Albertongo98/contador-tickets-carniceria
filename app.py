@@ -30,7 +30,7 @@ import reporte
 import verificar as V
 from registro import Registro
 
-VERSION, VERSION_CODE = "2.9", 29  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
+VERSION, VERSION_CODE = "2.10", 30  # al publicar: subirlos y usar tools/publicar_version.py de PalmApp (app "contador")
 CADA = 60  # segundos entre revisiones automáticas
 CADA_VERSION = 6 * 3600  # buscar actualizaciones al abrir y cada 6 h
 CONTROL = re.compile(r"^(\d{6})\D(\d{1,5})$")  # HHmmss-folio (el lector puede mandar ' en vez de -)
@@ -323,15 +323,16 @@ class Contador:
     # --- Catálogo de eleventa para PalmApp (catalogo.py) -----------------------------------------------------------
     def _vigilar_catalogo(self):
         ventas = {}   # días de venta ya enviados
+        meses = {}    # resumen de ventas por mes ya enviado
         subidos = {}  # lo ya publicado; al reiniciar se sube todo otra vez (~50 documentos)
         while not self._saliendo:
             try:
-                self._publicar_catalogo(subidos, ventas)
+                self._publicar_catalogo(subidos, ventas, meses)
             except Exception as e:  # nunca tumbar el Contador: se reintenta en la siguiente vuelta
                 self._catalogo = {"texto": f"Productos ✗ {str(e)[:60]}", "mal": True}
             time.sleep(K.CADA)
 
-    def _publicar_catalogo(self, subidos, ventas):
+    def _publicar_catalogo(self, subidos, ventas, meses):
         if not (self._palmapp and self._palmapp.conectado and self._cfg.get("eleventa")):
             self._catalogo = {"texto": "Productos · sin PalmApp", "mal": True}
             return
@@ -342,10 +343,13 @@ class Contador:
             guardar, ahora, ms = self._palmapp.guardador(), V.ahora_juarez(), int(time.time() * 1000)
             K.publicar(productos, subidos, guardar, ms)
             self._catalogo = {"texto": f"Productos {len(productos):,} · {ahora:%H:%M}", "mal": False}
-            try:  # aparte: si falla el reporte de ventas, los productos ya quedaron al día
-                reporte.publicar(con, ventas, guardar, ahora, ms, os.path.join(V.carpeta(), "departamentos.json"))
-            except Exception as e:
-                self._catalogo = {"texto": self._catalogo["texto"] + f" · Ventas ✗ {str(e)[:60]}", "mal": True}
+            for nombre, enviar in (  # aparte cada uno: si uno falla, lo demás ya quedó al día
+                    ("Ventas", lambda: reporte.publicar(con, ventas, guardar, ahora, ms, os.path.join(V.carpeta(), "departamentos.json"))),
+                    ("Resumen", lambda: reporte.publicar_meses(con, meses, guardar, ahora, ms))):
+                try:
+                    enviar()
+                except Exception as e:
+                    self._catalogo = {"texto": self._catalogo["texto"] + f" · {nombre} ✗ {str(e)[:60]}", "mal": True}
         finally:
             con.close()
 
