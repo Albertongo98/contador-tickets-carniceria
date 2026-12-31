@@ -134,15 +134,15 @@ class PalmApp:
                 f.write(bloque); leido += len(bloque)
                 if total: progreso(leido / total)
 
-    def avisar_duena(self, id_aviso, titulo, mensaje, tag="carniceria"):
-        """Notificación urgente a la dueña en PalmApp (colección `avisos`; la entrega la función avisoNuevo).
+    def avisar_duena(self, id_aviso, titulo, mensaje, tag="carniceria", para=None):
+        """Notificación urgente a la dueña, o sin urgencia (espera a su turno) solo a las personas de `para`, en PalmApp (colección `avisos`; la entrega la función avisoNuevo).
         Con id fijo: si ya existe no se repite (Firestore responde ALREADY_EXISTS)."""
         if not self._token:
             self._token_fresco()
         import time
         campos = {"titulo": titulo, "mensaje": mensaje, "tag": tag, "dispositivo": "contador-tickets",
-                  "creadoEn": int(time.time() * 1000), "enviado": False, "para": [], "alDueno": True,
-                  "esMensaje": False, "via": "fcm", "urgente": True, "entregadoA": []}
+                  "creadoEn": int(time.time() * 1000), "enviado": False, "para": para or [], "alDueno": not para,
+                  "esMensaje": False, "via": "fcm", "urgente": not para, "entregadoA": []}
         try:
             _post(f"{FIRESTORE}/avisos?documentId={urllib.parse.quote(id_aviso)}",
                   {"fields": {k: a_firestore(v) for k, v in campos.items()}}, self._token)

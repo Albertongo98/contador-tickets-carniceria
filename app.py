@@ -376,7 +376,8 @@ class Contador:
             self._catalogo = {"texto": f"Productos {len(productos):,} · {ahora:%H:%M}", "mal": False}
             for nombre, enviar in (  # aparte cada uno: si uno falla, lo demás ya quedó al día
                     ("Ventas", lambda: reporte.publicar(con, ventas, guardar, ahora, ms, os.path.join(V.carpeta(), "departamentos.json"))),
-                    ("Resumen", lambda: reporte.publicar_meses(con, meses, guardar, ahora, ms))):
+                    ("Resumen", lambda: reporte.publicar_meses(con, meses, guardar, ahora, ms)),
+                    ("Inventario", lambda: self._avisar_inventario(productos, ms))):
                 try:
                     enviar()
                 except Exception as e:
@@ -535,6 +536,28 @@ class Contador:
         self._no_apagar = (datetime.now() - timedelta(hours=A.HASTA)).date()
         self._apagado = {"texto": "Apagado: hoy no (cancelado)", "a_las": None}
         return {"ok": True, "mensaje": "Cancelado: hoy no se apaga sola"}
+
+    def _avisar_inventario(self, productos, ms):
+        """Existencias imposibles (código escaneado como cantidad): avisa a la gerente una vez por producto. Si lo corrige y
+        vuelve a pasar, avisa otra vez. La lista completa la ve en PalmApp → Tienda → Productos."""
+        archivo = os.path.join(V.carpeta(), "inventario.json")
+        try:
+            with open(archivo, encoding="utf-8") as f:
+                avisados = json.load(f)
+        except (OSError, ValueError):
+            avisados = []
+        mal, nuevos = K.inventario_nuevo(productos, avisados)
+        if nuevos:
+            para = [p["id"] for p in self._palmapp.consultar("personal", [("rol", "EQUAL", "GERENTE")]) if p.get("activo") is not False]
+            if not para:
+                return  # se reintenta en la siguiente vuelta
+            lista = ", ".join(nuevos[:3]) + (f" y {len(nuevos) - 3} más" if len(nuevos) > 3 else "")
+            self._palmapp.avisar_duena(f"inventario_{ms}", "Inventario por corregir en eleventa",
+                                       f"{lista}. Al recibirlo se escaneó el código como cantidad. Ve la lista en Tienda → Productos.",
+                                       "package", para)
+        if sorted(mal) != sorted(avisados):
+            with open(archivo, "w", encoding="utf-8") as f:
+                json.dump(sorted(mal), f)
 
     def _enviar_recargas(self):
         """El saldo se ve en el Tablero aunque falte PalmApp; a PalmApp (y los avisos) solo si esta caja está conectada."""

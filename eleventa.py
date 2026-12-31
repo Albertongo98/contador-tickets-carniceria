@@ -83,6 +83,18 @@ FROM PRODUCTOS p LEFT JOIN INVENTARIO_BALANCES b ON b.PRODUCTO_ID = p.ID AND b.A
 WHERE p.ELIMINADO_EN IS NULL ORDER BY p.ID"""
 
 
+EXAGERADO = 5000  # nadie tiene 5,000 piezas de algo: al recibir mercancía se escaneó el código en la casilla de la cantidad
+
+
+def inventario_mal(con, id_):
+    """La entrada que descompuso la existencia: {antes, entro, cuando} o {} si no está en el historial."""
+    cur = con.cursor()
+    cur.execute("SELECT FIRST 1 CANTIDAD_ANTERIOR, CANTIDAD, CUANDO_FUE FROM INVENTARIO_HISTORIAL "
+                "WHERE PRODUCTO_ID = ? AND ALMACEN_ID = 1 AND CANTIDAD >= ? ORDER BY ID DESC", (id_, EXAGERADO))
+    r = cur.fetchone()
+    return {"antes": round(r[0] or 0, 3), "entro": round(r[1], 3), "cuando": r[2].isoformat(timespec="minutes")} if r else {}
+
+
 def _positivo(v, decimales=2):
     v = round(v or 0, decimales)
     return v if v > 0 else None
@@ -115,7 +127,10 @@ def productos(con):
             "precioAnterior": None if imp else _positivo(pv_ant),
             "mayoreo": _positivo(may), "minimo": _positivo(minimo, 3),
             "impuesto": ", ".join(impuestos.get(x, f"impuesto {x}") for x in imp),
-            "componentes": partes.get(i)})
+            "componentes": partes.get(i), "inventario": None})
+    for p in res:
+        if (p["existencia"] or 0) >= EXAGERADO:
+            p["inventario"] = inventario_mal(con, p["id"])
     return res
 
 

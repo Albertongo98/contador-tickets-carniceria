@@ -7,7 +7,9 @@ El detalle (costo, ganancia…) va aparte porque solo lo leen la gerente y la du
 CADA = 10 * 60  # segundos
 PUBLICO = ("codigo", "nombre", "precio", "existencia", "granel")
 DETALLE = ("codigo", "costo", "costoAnterior", "ganancia", "precioAnterior", "mayoreo", "minimo", "impuesto",
-           "componentes")  # solo en combos y paquetes: [{codigo, cantidad}]
+           "componentes",  # solo en combos y paquetes: [{codigo, cantidad}]
+           "inventario")   # solo si la existencia es imposible: {antes, entro, cuando}
+SI_HAY = ("componentes", "inventario")
 PRECIO = ("codigo", "nombre", "precio", "granel")
 LOTE = 500      # IDs por documento (~60 KB; el límite de Firestore es 1 MB)
 
@@ -22,8 +24,14 @@ def lotes(productos):
     for p in productos:
         n = p["id"] // LOTE
         for f, campos in familias.items():
-            docs[f"{f}/{n:03d}"]["items"].append({k: p[k] for k in campos if k != "componentes" or p[k]})
+            docs[f"{f}/{n:03d}"]["items"].append({k: p[k] for k in campos if k not in SI_HAY or p[k] is not None})
     return docs
+
+
+def inventario_nuevo(productos, avisados):
+    """(mal, nuevos): los códigos con existencia imposible y los que no se han avisado."""
+    mal = {p["codigo"]: p["nombre"] for p in productos if p["inventario"] is not None}
+    return mal, [n for c, n in mal.items() if c not in avisados]
 
 
 def publicar(productos, subidos, guardar, ahora_ms):
@@ -45,6 +53,9 @@ if __name__ == "__main__":
     hechos, subidos = [], {}
     combo = [{"codigo": "1056", "cantidad": 2.0}]
     assert lotes([a, {**a, "componentes": combo}])["productosCosto/000"]["items"][1]["componentes"] == combo
+    raro = {**b, "existencia": 57501020.0, "inventario": {"antes": 2.0, "entro": 57501012.0, "cuando": "2026-12-21T11:42"}}
+    assert "inventario" in lotes([raro])["productosCosto/002"]["items"][0] and "inventario" not in lotes([b])["productosCosto/002"]["items"][0]
+    assert inventario_nuevo([a, raro], []) == ({"750": "Coca"}, ["Coca"]) and inventario_nuevo([a, raro], ["750"])[1] == []
     assert "componentes" not in lotes([a])["productosCosto/000"]["items"][0]
     guardar = lambda ruta, campos: hechos.append(ruta)
     publicar([a, b], subidos, guardar, 1)
