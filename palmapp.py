@@ -70,13 +70,16 @@ class PalmApp:
             raise ErrorPalmApp(r["error"].get("message", "Error"))
         return r.get("result")
 
-    def conectar(self, nombre, pin):
-        """Aprueba esta PC como 'caja' (una sola vez). Lanza ErrorPalmApp con el mensaje para la pantalla."""
+    def conectar(self, nombre, pin, caja=True):
+        """Aprueba esta PC (una sola vez): como 'caja' o, con caja=False (TotalizadorSAT), a nombre de quien entra.
+        Lanza ErrorPalmApp con el mensaje para la pantalla."""
         r = _post(f"https://identitytoolkit.googleapis.com/v1/accounts:signUp?key={self.key}", {"returnSecureToken": True})
         self._token = r["idToken"]
         try:
-            self._llamar("entrar", {"nombre": nombre.strip(), "pin": pin.strip(), "caja": True})
+            self._llamar("entrar", {"nombre": nombre.strip(), "pin": pin.strip(), **({"caja": True} if caja else {})})
             self._refrescar(r["refreshToken"])          # la sesión ya trae equipo + caja + persona
+            if not caja:
+                return
             self._llamar("salir", {})                   # se quita la persona: solo queda el permiso de la caja
             with open(self.archivo, encoding="utf-8") as f:
                 self._refrescar(json.load(f)["refresh_token"])
@@ -150,8 +153,12 @@ class PalmApp:
 
     def guardar_recargas(self, campos):
         """Saldo de la bolsa de recargas → `recargas/estado` (lo escribe solo la caja; lo lee la dueña en PalmApp)."""
-        mascara = "&".join(f"updateMask.fieldPaths={k}" for k in campos)  # sin máscara PATCH borraría el saldo anterior
-        req = urllib.request.Request(f"{FIRESTORE}/recargas/estado?{mascara}",
+        self.campos("recargas/estado", campos)
+
+    def campos(self, ruta, campos):
+        """Cambia solo esos campos del documento (lo crea si no existe)."""
+        mascara = "&".join(f"updateMask.fieldPaths={k}" for k in campos)  # sin máscara PATCH borraría los demás
+        req = urllib.request.Request(f"{FIRESTORE}/{ruta}?{mascara}",
                                      json.dumps({"fields": {k: a_firestore(v) for k, v in campos.items()}}).encode(),
                                      {"Content-Type": "application/json",
                                       "Authorization": f"Bearer {self._token_fresco()}"}, method="PATCH")
