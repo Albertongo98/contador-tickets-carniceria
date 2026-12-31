@@ -37,6 +37,20 @@ def articulos(con, desde_id):
         yield d
 
 
+# Las de otros proveedores salen de otra bolsa.
+RECARGAS = """
+SELECT MAX(ID), SUM(CASE WHEN ID > ? AND FUE_EXITOSA = 'T' AND NOT (PROVEEDOR STARTING WITH 'Taecel' OR PROVEEDOR STARTING WITH 'Siprel')
+                         THEN MONTO END) FROM VENTA_RECARGA"""
+
+
+def recargas(con, desde_id=None):
+    """(último ID, lo que salió de la bolsa de La Red+ / Cedix después de `desde_id`). Tabla chica: ~5 mil al año."""
+    cur = con.cursor()
+    cur.execute(RECARGAS, (desde_id if desde_id is not None else 2 ** 31 - 1,))
+    ultimo, monto = cur.fetchone()
+    return ultimo or 0, round(float(monto or 0), 2)
+
+
 def primer_id_desde(con, fecha):
     """Último ID anterior a `fecha` (para usar como desde_id). AGREGADO_EN no tiene índice, pero crece con el ID:
     búsqueda binaria con ~50 lecturas por llave primaria, segura en horario de venta (barrer la tabla tarda 10 s).

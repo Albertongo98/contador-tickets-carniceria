@@ -41,13 +41,18 @@ def respaldos(carpetas):
     return sorted(res, reverse=True)
 
 
-def respaldando():
+def procesos(*nombres):
+    """Números de proceso de los programas con esos nombres (sin importar mayúsculas)."""
     r = subprocess.run([os.path.expandvars(r"%SystemRoot%\System32\tasklist.exe"), "/FO", "CSV", "/NH"], capture_output=True,
                        creationflags=SIN_VENTANA, timeout=30)
     if r.returncode:
-        raise OSError("no se pudo ver si el respaldo sigue corriendo")
-    lista = r.stdout.decode("mbcs", "replace").lower()
-    return any(f'"{p}"' in lista for p in PROGRAMAS)
+        raise OSError("no se pudo ver qué programas están abiertos")
+    filas = [ln.split('","') for ln in r.stdout.decode("mbcs", "replace").splitlines()]
+    return [int(f[1]) for f in filas if len(f) > 1 and f[0].strip('"').lower() in {n.lower() for n in nombres}]
+
+
+def respaldando():
+    return bool(procesos(*PROGRAMAS))
 
 
 def decidir(ahora, turnos, enviado, archivos, corriendo):

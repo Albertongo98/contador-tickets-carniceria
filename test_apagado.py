@@ -1,4 +1,4 @@
-"""El apagado de punta a punta sin eleventa y SIN tocar shutdown de verdad: python test_apagado.py"""
+"""El apagado y el arranque de punta a punta sin eleventa y SIN tocar shutdown de verdad: python test_apagado.py"""
 import sys
 import types
 from datetime import datetime
@@ -58,4 +58,47 @@ Reloj.hora = datetime(2026, 12, 29, 22, 30)
 avisado = c._revisar_apagado(None)
 c._revisar_apagado(avisado)
 assert avisos == ["respaldo_2026-12-29"] and len(ordenes) == 4, "sin respaldo avisa una vez y no apaga"
+
+# --- Arranque: abrir eleventa al prender ---
+import tempfile  # noqa: E402
+
+reloj, abiertos, llamadas, falla_base = [0.0], [], [], [True]
+app.time = types.SimpleNamespace(monotonic=lambda: reloj[0], time=__import__("time").time, sleep=lambda s: reloj.__setitem__(0, reloj[0] + s))
+
+
+def base(cfg):
+    if falla_base[0] and reloj[0] < falla_base[0]:
+        raise OSError("no se encuentra la caja principal")
+    return types.SimpleNamespace(close=lambda: None)
+
+
+def tarea_abre():
+    llamadas.append(("abrir", reloj[0])); abiertos.append(7)
+    return True
+
+
+app.V.conectar_eleventa, A.procesos = base, lambda *n: abiertos
+app.E.ventanas, app.E.abrir = lambda: [("TfrmLogin", "eleventa")], tarea_abre
+app.E.abrir_pidiendo_permiso = lambda: llamadas.append(("permiso", reloj[0]))
+c.abrir, c._saliendo, marca = (lambda v: None), False, tempfile.mktemp()
+ordenes.clear(); avisos.clear()
+
+
+def prende(segundos_sin_base):
+    reloj[0], falla_base[0] = 0.0, segundos_sin_base
+    abiertos.clear(); llamadas.clear()
+    c._arrancar(marca)
+
+
+prende(60)
+assert [x[0] for x in llamadas] == ["abrir"] and llamadas[0][1] >= 60 and not ordenes, "espera la base y luego abre, una vez"
+prende(9999)
+assert ordenes == ["/r"] and not llamadas and c._arranque["reinicia"], "sin base: reinicia sin abrir eleventa"
+prende(9999)
+assert ordenes == ["/r"] and avisos and not c._arranque["reinicia"], "ya reinició una vez: avisa, no entra en ciclo"
+app.os.remove(marca); ordenes.clear()
+app.E.abrir = lambda: llamadas.append(("abrir", reloj[0])) or True  # la tarea corre pero eleventa no aparece
+prende(0)
+assert [x[0] for x in llamadas] == ["abrir", "permiso"] and ordenes == ["/r"], "prueba como siempre antes de reiniciar"
+app.os.remove(marca); app.os.remove(marca + ".fallo")
 print("ok")

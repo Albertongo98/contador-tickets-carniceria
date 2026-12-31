@@ -25,6 +25,7 @@ from datetime import datetime, timedelta
 import webview
 
 import apagado as A
+import arranque as E
 import catalogo as K
 import mensajes as M
 import recargas as R
@@ -76,7 +77,7 @@ def poner_autoinicio(activo):
     """Abrir el widget al iniciar sesión en Windows (registro "Run" del usuario: no pide administrador)."""
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN, 0, winreg.KEY_SET_VALUE) as k:
         if activo:
-            winreg.SetValueEx(k, NOMBRE_RUN, 0, winreg.REG_SZ, f'"{sys.executable}"')
+            winreg.SetValueEx(k, NOMBRE_RUN, 0, winreg.REG_SZ, f'"{sys.executable}" --inicio')
         else:
             try:
                 winreg.DeleteValue(k, NOMBRE_RUN)
@@ -88,6 +89,8 @@ def _primer_arranque():
     """Instalado (.exe): la primera vez se registra para abrir con Windows. Después manda el interruptor del Tablero."""
     if not getattr(sys, "frozen", False):
         return  # en desarrollo no se registra el python de pruebas
+    if autoinicio_activo():
+        poner_autoinicio(True)  # antes de la 2.10 se registraba sin --inicio
     marca = os.path.join(V.carpeta(), "autoinicio.hecho")
     if not os.path.exists(marca):
         try:
@@ -143,6 +146,9 @@ class Contador:
         self._apagado = {"texto": "", "a_las": None}  # a_las: hora programada, mientras se puede cancelar
         self._no_apagar = None  # día de venta en que alguien tocó «No apagar hoy»
         threading.Thread(target=self._vigilar_apagado, daemon=True).start()
+        self._arranque = {"texto": "", "reinicia": False}
+        if "--inicio" in sys.argv and self._cfg.get("abrir_eleventa"):  # solo al prender; no si reabren el Contador a mediodía
+            threading.Thread(target=self._abrir_eleventa, daemon=True).start()
 
     # --- Actualizaciones (Storage + config/versiones de PalmApp) -----------------------------------------------
     def _vigilar_version(self):
@@ -258,11 +264,24 @@ class Contador:
             self._cookie_cedix = R.cabecera(self._cedix.get_cookies()) or self._cookie_cedix
         except Exception:
             pass  # pywebview no respondió: se usan las cookies de la vez anterior
+        archivo = os.path.join(V.carpeta(), "recargas.json")
+        lectura = R._leer(archivo)
+        ultimo = vendido = None  # antes de leer el portal: una venta en medio se resta de más, nunca de menos
+        try:
+            import eleventa
+            con = V.conectar_eleventa(self._cfg)
+            try:
+                ultimo, vendido = eleventa.recargas(con, lectura and lectura["id"])
+            finally:
+                con.close()
+        except Exception:
+            pass  # sin eleventa solo se puede leer el portal
         caduco, saldo = R.leer(self._cookie_cedix)
         ahora = V.ahora_juarez()
         ms, dia = int(time.time() * 1000), ahora.date()  # ahora_juarez no trae zona: el ms sale del reloj real
         umbral = float(self._cfg.get("umbral_recargas", R.UMBRAL))
-        if caduco:
+        calculado = R.calcular(lectura, vendido, ms) if caduco and vendido is not None else None
+        if caduco and calculado is None:
             self._recargas = {"texto": "Recargas ✗ entra al portal (toca aquí)", "mal": True}
             if not self._enviar_recargas():
                 return
@@ -271,19 +290,24 @@ class Contador:
                                        "Caducó la sesión del portal de recargas. En la PC de la caja: Contador → Tablero → "
                                        "«Recargas ✗» y entra con el usuario de la tienda.", tag="iphone")
             return
-        if saldo is None:
+        if caduco:
+            saldo = calculado
+        elif saldo is None:
             raise ValueError("no se encontró el saldo en la página")
-        self._recargas = {"texto": f"Recargas ${saldo:,.2f}", "mal": saldo < umbral}
+        elif ultimo is not None:
+            R.anotar(archivo, saldo, ultimo, ms, vendido if lectura else None)
+        self._recargas = {"texto": f"Recargas {'≈ ' if caduco else ''}${saldo:,.2f}", "mal": saldo < umbral}
         if not self._enviar_recargas():
             return
-        self._palmapp.guardar_recargas({"saldo": saldo, "consultadoEn": ms, "ok": True, "error": "", "revisadoEn": ms,
-                                        "umbral": umbral})
+        self._palmapp.guardar_recargas({"saldo": saldo, "ok": True, "error": "", "revisadoEn": ms, "umbral": umbral, "calculado": caduco,
+                                        "consultadoEn": lectura["en"] if caduco else ms})
         if saldo >= umbral:
             self._recargas_bajo = False
         elif not self._recargas_bajo:
             self._palmapp.avisar_duena(f"recargas_{dia}_{ahora:%H%M}", "📱 Recargas: queda poco saldo",
                                        f"Quedan ${saldo:,.2f} en la bolsa de recargas (aviso a menos de ${umbral:,.0f}). "
-                                       "Transfiere a la CLABE de recargas: PalmApp → Dinero → Recargas.", tag="iphone")
+                                       "Transfiere a la CLABE de recargas: PalmApp → Dinero → Recargas."
+                                       + (" Después, en la caja, hay que entrar una vez al portal para ver el saldo nuevo." if caduco else ""), tag="iphone")
             self._recargas_bajo = True
 
     # --- Mensajes de PalmApp (mensajes.py) ---------------------------------------------------------------------------
@@ -359,6 +383,81 @@ class Contador:
                     self._catalogo = {"texto": self._catalogo["texto"] + f" · {nombre} ✗ {str(e)[:60]}", "mal": True}
         finally:
             con.close()
+
+    # --- Abrir eleventa al prender la PC (arranque.py) --------------------------------------------------------------
+    def _abrir_eleventa(self):
+        try:
+            self._arrancar(os.path.join(V.carpeta(), "reinicio.txt"))
+        except Exception as e:  # nunca tumbar el Contador
+            self._arranque = {"texto": f"eleventa: ábrelo a mano ({str(e)[:50]})", "reinicia": False}
+
+    def _arrancar(self, marca):
+        inicio, orden, abierto, mensaje, permiso, vistas = time.monotonic(), None, None, None, False, []
+        hace = lambda t: None if t is None else time.monotonic() - t
+        while not self._saliendo:
+            base = False
+            if orden is None and abierto is None:
+                self._arranque = {"texto": "eleventa: esperando su base de datos", "reinicia": False}
+                try:
+                    V.conectar_eleventa(self._cfg).close()
+                    base = True
+                except Exception:
+                    pass
+            if A.procesos(os.path.basename(E.PROGRAMA)):
+                abierto = abierto or time.monotonic()
+                vistas = E.ventanas()
+                mensaje = (mensaje or time.monotonic()) if E.solo_mensaje(vistas) else None
+            else:
+                abierto = mensaje = None
+            previo = time.time() - os.path.getmtime(marca) if os.path.exists(marca) else None
+            que = E.decidir(hace(inicio), base, hace(orden), hace(abierto), hace(mensaje), previo)
+            if que == "LISTO":
+                self._arranque = {"texto": "", "reinicia": False}
+                return
+            if que == "ABRIR":
+                orden = time.monotonic()
+                self._arranque = {"texto": "Abriendo eleventa…", "reinicia": False}
+                permiso = not E.abrir()
+                if permiso:
+                    E.abrir_pidiendo_permiso()
+            elif orden is not None and abierto is None and not permiso and hace(orden) > E.PERMISO:
+                permiso = True
+                E.abrir_pidiendo_permiso()
+            elif que in ("REINICIAR", "FALLO"):
+                with open(marca if que == "REINICIAR" else marca + ".fallo", "w", encoding="utf-8") as f:
+                    f.write(f"{V.ahora_juarez()} base={'sí' if orden is not None or abierto is not None else 'no'} ventanas={vistas}")  # para saber qué pasó
+                if que == "REINICIAR" and E.reiniciar():
+                    self._arranque = {"texto": "eleventa no abrió", "reinicia": True}
+                else:
+                    self._arranque = {"texto": "eleventa ✗ no abrió ni reiniciando: avisa a Beto", "reinicia": False}
+                    if self._palmapp and self._palmapp.conectado:
+                        self._palmapp.avisar_duena(f"eleventa_{V.ahora_juarez().date()}", "eleventa no abre en la caja",
+                                                   "La computadora ya se reinició una vez y sigue sin abrir. Hay que revisarla.", "x")
+                self.abrir("tablero")
+                return
+            time.sleep(3)
+
+    def abrir_eleventa(self, activo):
+        """Interruptor del Tablero. Al activarlo Windows pide permiso de administrador una sola vez."""
+        if activo and not os.path.isfile(E.PROGRAMA):
+            return {"ok": False, "mensaje": "En esta computadora no está instalado eleventa."}
+        if activo and not E.crear_tarea():
+            return {"ok": False, "mensaje": "Faltó aceptar el permiso de administrador. Inténtalo otra vez."}
+        cfg = {**self._cfg, "abrir_eleventa": bool(activo)}
+        try:
+            V.guardar_config(cfg)
+            if activo and getattr(sys, "frozen", False):
+                poner_autoinicio(True)  # sin el Contador al iniciar, no hay quien lo abra
+        except OSError as e:
+            return {"ok": False, "mensaje": f"No se pudo guardar: {e}"}
+        self._cfg = cfg
+        return {"ok": True, "mensaje": "eleventa se abrirá al prender la computadora" if activo else "eleventa ya no se abrirá sola"}
+
+    def no_reiniciar(self):
+        if not A.cancelar():
+            return {"ok": False, "mensaje": "No se pudo cancelar: toca Inicio, escribe «shutdown -a» y da Enter."}
+        self._arranque = {"texto": "eleventa: ábrelo a mano", "reinicia": False}
+        return {"ok": True, "mensaje": "Cancelado: abre eleventa a mano"}
 
     # --- Apagar la PC al terminar el día (apagado.py) --------------------------------------------------------------
     def _vigilar_apagado(self):
@@ -444,6 +543,25 @@ class Contador:
         self._recargas["texto"] += " · sin PalmApp"
         return False
 
+    def _preparar_cedix(self):
+        """El captcha lo resuelve siempre una persona. Lo demás se le ahorra: WebView2 ofrece recordar usuario y contraseña
+        (los cifra Windows en esta PC; el Contador nunca los ve) y la ventana se cierra sola al entrar."""
+        vista = self._cedix.native.webview
+
+        def lista(sender, args):
+            if args.IsSuccess:
+                sender.CoreWebView2.Settings.IsPasswordAutosaveEnabled = True
+                sender.CoreWebView2.NavigationCompleted += lambda s, a: self._cedix_entro(s.Source) if a.IsSuccess else None
+        vista.CoreWebView2InitializationCompleted += lista
+
+    def _cedix_entro(self, url):
+        if not self._cedix_visible or not url.startswith(R.PORTAL) or R.caducada(url):
+            return
+        self._cedix_visible = False  # ya se puede leer
+        self._despertar_recargas.set()
+        # Unos segundos para contestar «¿Guardar contraseña?»; si la volvieron a abrir, no se cierra.
+        threading.Timer(20, lambda: self._cedix_visible or self._saliendo or self._cedix.hide()).start()
+
     def entrar_recargas(self):
         """Chip «Recargas ✗» del Tablero: abre el portal para entrar a mano (captcha). Al cerrarla se lee el saldo."""
         self._cedix_visible = True
@@ -510,7 +628,7 @@ class Contador:
             "siempre_visible": self._cfg.get("siempre_visible", True),
             "version": VERSION, "nueva": self._nueva and {k: self._nueva.get(k) for k in ("versionName", "notas")},
             "actualizando": self._actualizando, "recargas": self._recargas,
-            "catalogo": self._catalogo, "apagado": self._apagado, "apagar_pc": bool(self._cfg.get("apagar_pc")), "tam_widget": self._tam_widget(),
+            "catalogo": self._catalogo, "apagado": self._apagado, "arranque": self._arranque, "abrir_eleventa": bool(self._cfg.get("abrir_eleventa")), "apagar_pc": bool(self._cfg.get("apagar_pc")), "tam_widget": self._tam_widget(),
             "mensajes": self._mensajes.resumen() if self._mensajes else {"n": 0},
         }
 
@@ -787,6 +905,7 @@ def main(c=None, instancia="ContadorTicketsLaPalma"):
     c._cedix = webview.create_window(
         "Recargas · entra con el usuario de la tienda y luego cierra esta ventana", R.SALDOS, width=1000, height=720,
         hidden=True)
+    c._cedix.events.before_show += c._preparar_cedix
     c._cedix.events.loaded += c._cedix_listo.set
     c._cedix.events.closing += c._cerrar_recargas
     c._cedix.events.shown += lambda: _icono(c._cedix)

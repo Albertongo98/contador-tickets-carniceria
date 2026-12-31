@@ -211,6 +211,9 @@
 
     <section id="vista-tablero" class="oculto">
       <div class="fuentes" id="fuentes"></div>
+      <div class="alarma oculto" id="reinicio"><div class="info"><div class="t1">eleventa no pudo abrir: esta computadora se reinicia en 1 minuto</div>
+        <div class="t2">Casi siempre se arregla así. Si ya estás usando la computadora, cancélalo.</div></div>
+        <button onclick="noReiniciar()">No reiniciar</button></div>
       <div class="alarma oculto" id="apagado"><div class="info"><div class="t1" id="apagado-t"></div>
         <div class="t2">El respaldo de eleventa ya terminó. Guarda lo que tengas abierto.</div></div>
         <button onclick="noApagar()">No apagar hoy</button></div>
@@ -234,6 +237,9 @@
         </label>
         <label class="interruptor oculto" id="lbl-autoinicio" style="margin-right:auto">
           <input type="checkbox" id="chk-autoinicio" onchange="cambiarAutoinicio(this.checked)"><span></span>Abrir al iniciar Windows
+        </label>
+        <label class="interruptor" title="Espera a que la base de datos esté lista y abre eleventa sin pedir permiso cada vez">
+          <input type="checkbox" id="chk-eleventa" onchange="cambiarEleventa(this.checked)"><span></span>Abrir eleventa al encender
         </label>
         <label class="interruptor" title="Al cerrar los turnos: espera el respaldo de eleventa, manda las ventas y apaga con 5 minutos de aviso">
           <input type="checkbox" id="chk-apagar" onchange="cambiarApagar(this.checked)"><span></span>Apagar al terminar el respaldo
@@ -492,9 +498,10 @@ async function refrescar() {
     'title="Vuelve a conectar con la tablet sin cerrar el programa" onclick="sincronizarTablet(this)">↻ Sincronizar tablet</span>');
   if (f.tablet === true) chips.push(f.eleventa === true ? '<span class="chip">eleventa ✓</span>'
                                     : `<span class="chip mal">eleventa ✗ ${esc(f.eleventa || 'sin configurar')}</span>`);
-  if (s.recargas && s.recargas.texto) chips.push(`<span class="chip${s.recargas.mal ? ' mal' : ''}" style="cursor:pointer" ` +
+  if (s.recargas && s.recargas.texto) chips.push(`<span title="≈ calculado: última lectura menos lo vendido en eleventa. Después de depositar, toca aquí y entra al portal" class="chip${s.recargas.mal ? ' mal' : ''}" style="cursor:pointer" ` +
     `title="Saldo de la bolsa de recargas; toca para abrir el portal (entrar o ver)" onclick="api().entrar_recargas()">${esc(s.recargas.texto)}</span>`);
   if (s.catalogo) chips.push(`<span class="chip${s.catalogo.mal ? ' mal' : ''}" title="Precios y existencias de eleventa que ve PalmApp (cada 10 min)">${esc(s.catalogo.texto)}</span>`);
+  if (s.arranque && s.arranque.texto) chips.push(`<span class="chip${s.arranque.texto.startsWith('eleventa') ? ' mal' : ''}">${esc(s.arranque.texto)}</span>`);
   if (s.apagado && s.apagado.texto) chips.push(`<span class="chip${s.apagado.texto.includes('✗') ? ' mal' : ''}">${esc(s.apagado.texto)}</span>`);
   if (s.actualizado) chips.push(`<span class="chip">actualizado ${s.actualizado}</span>`);
   if (s.nueva) chips.push(`<span class="chip" style="cursor:pointer;border-color:var(--verde);color:var(--verde)" onclick="mostrarVista('config')">⬆ Versión ${esc(s.nueva.versionName)} disponible</span>`);
@@ -515,6 +522,8 @@ async function refrescar() {
   if (s.autoinicio != null && document.activeElement !== $('chk-autoinicio')) $('chk-autoinicio').checked = s.autoinicio;
   if (document.activeElement !== $('chk-visible')) $('chk-visible').checked = s.siempre_visible;
   if (document.activeElement !== $('chk-apagar')) $('chk-apagar').checked = s.apagar_pc;
+  if (document.activeElement !== $('chk-eleventa')) $('chk-eleventa').checked = s.abrir_eleventa;
+  $('reinicio').classList.toggle('oculto', !(s.arranque && s.arranque.reinicia));
   $('apagado').classList.toggle('oculto', !(s.apagado && s.apagado.a_las));
   if (s.apagado && s.apagado.a_las) $('apagado-t').textContent = `Esta computadora se apaga a las ${s.apagado.a_las}`;
 
@@ -574,6 +583,8 @@ async function conectar() {
 async function sincronizarTablet() { await api().sincronizar(); aviso('Sincronizando con la tablet…'); setTimeout(refrescar, 4000); }
 async function cambiarVisible(activo) { const r = await api().siempre_visible(activo); aviso(r.mensaje); refrescar(); }
 async function cambiarApagar(activo) { const r = await api().apagar_pc(activo); aviso(r.mensaje); $('chk-apagar').blur(); refrescar(); }
+async function cambiarEleventa(activo) { const r = await api().abrir_eleventa(activo); aviso(r.mensaje); $('chk-eleventa').blur(); refrescar(); }
+async function noReiniciar() { const r = await api().no_reiniciar(); aviso(r.mensaje); refrescar(); }
 async function noApagar() { const r = await api().no_apagar(); aviso(r.mensaje); refrescar(); }
 async function cambiarAutoinicio(activo) { const r = await api().autoinicio(activo); aviso(r.mensaje); refrescar(); }
 function salir() {
